@@ -1,0 +1,66 @@
+# Step 1 findings: how mods load today
+
+Checked 2026-12-11 by reading port sources, port binaries' strings and logs on a test
+PC with the Xbox Series build (1.0.2.1). No game was started for this step; the runtime
+checks are part of step 3, with a test mod.
+
+## The ports already have a mods folder (larp family)
+
+Upstream larp (https://github.com/larpcity/larp, GPL-3.0, `apps/larp/src/mods.rs`) loads
+every `.dll` and `.asi` before the game starts, from:
+
+- `<larp root>\mods`, `<exe folder>\mods`, `%LOCALAPPDATA%\larp\mods` (same file name
+  loaded once), plus `LARP_MODS_DIR` (VODKA).
+- `.asi` files beside `ViceHook.dll` are left to ViceHook, unless it fails to load.
+- `LARP_NO_MODS=1` turns it off. `LARP_HOST_NAME` makes the game's main module go by
+  another name, for mods that only start in a host they know.
+
+VODKA (https://github.com/skuza-oss/vodka, GPL-3.0) ported a smaller version
+(`apps/larp/src/mods.rs`): `mods\` beside `vodka.exe` and `LARP_MODS_DIR`, since 0.4.12.
+
+What it does not do:
+- One flat folder: no folder per mod, no metadata, no versions or dependencies.
+- Plain `LoadLibraryW`. A failed load is logged with the Windows error and skipped, which
+  is good, but a mod that crashes in its start-up or later takes the game down, and
+  nothing records which mod it was.
+- Each port family keeps its own folders, so mods don't follow you between ports.
+
+Ports checked without such a loader: CNF-Larp (a larp fork, snapshot of 2026-12-05) and
+the larp 1.2.3 release on the test PC have no `mods.rs`; the VIctory source on the test
+PC has none either (ViceHook's README says VIctory loads `%LOCALAPPDATA%\victory\mods`;
+not confirmed in the source checked).
+
+## Ports replace system DLLs
+
+larp-family ports run the Xbox program inside a host and serve its system DLLs
+themselves (`larp-hle`: a host policy allow-list, and modules such as `gameinput`).
+VODKA refuses DLLs outside that policy ("host DLL: outside the host policy, refused").
+So a stand-in system DLL (for example VISE's `xinput1_4.dll`) is not guaranteed to load;
+the ports' own mods folder is the reliable way in.
+
+## Frameworks
+
+| Framework | License | On the Xbox build |
+|---|---|---|
+| ScriptHook VI (https://github.com/modpapi/scripthook-vi) | GPL-3.0 | Runs: its log shows `ABI 1.7`, `hosted start`, `5 engine functions bound`, and `no native table for build 1794606036`. |
+| VISE (https://github.com/letilav0/VISE) | MIT | Ships a 1.0.2.1 profile and native table; loads through an `xinput1_4.dll` stand-in (see above). |
+| ViceHook (https://github.com/0x000NULL/vicehook) | not stated by GitHub (NOASSERTION): read its license file before reuse | larp and VODKA leave `.asi` files beside it to it. |
+
+## What this changes in the plan
+
+The loader does not need to be injected into larp-family ports. `keystone play` starts
+the port with its existing mods loading pointed at Keystone (`LARP_MODS_DIR`, or a single
+`keystone-loader.dll` in the port's `mods\`). That one DLL then:
+
+1. reads `<game>\mods\<id>\mod.json` for every mod,
+2. loads each mod or hands it to its framework, in order, with a guard around its start,
+3. writes `loading.json`, `status.json` and the logs.
+
+Injection stays as the fallback for ports without a mods folder. The tool's `check` also
+reports DLLs left in the ports' own flat folders (they load unguarded) and offers to move
+them into `mods\<id>\`.
+
+Still to check at runtime (step 3): which port the ScriptHook VI run above used; whether
+VISE starts under VODKA and larp; whether a crash in a mod's start can be caught in
+process (structured exception handling around `LoadLibrary` and the mod's entry) on each
+port.

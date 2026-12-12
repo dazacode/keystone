@@ -55,8 +55,11 @@ Each step ends with a check that shows it is done.
 2. **First win: ScriptHook VI's missing native table.** The tool converts VISE's table
    into ScriptHook VI's per-build file **on the player's PC** (nothing committed here).
    *Done when:* ScriptHook VI's log no longer says "no native table".
-3. **The loader.** Injected by the tool into each port; reads `mods\`; guards each mod's
-   start; writes `loading.json`, `status.json` and logs.
+   *Result:* [FINDINGS.md](FINDINGS.md). larp-family ports already load `.dll`/`.asi`
+   from a mods folder, so the loader goes in through that, not by injection.
+3. **The loader.** Started through the port's own mods folder (`LARP_MODS_DIR`) or, for
+   ports without one, injected by the tool; reads `mods\`; guards each mod's start;
+   writes `loading.json`, `status.json` and logs.
    *Done when:* a mod that crashes on purpose is set aside and the game keeps running,
    under VODKA and larp.
 4. **The tool.** `play`, `list`, `log`, `check`, `doctor` (names the bad mod), `fix`,
