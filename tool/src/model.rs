@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pub const SPEC: u32 = 1;
-pub const KINDS: &[&str] = &["script", "plugin", "data", "asset"];
+pub const KINDS: &[&str] = &["script", "plugin", "framework", "data", "asset"];
 pub const FRAMEWORKS: &[&str] = &["native", "scripthook-vi", "vise", "vicehook"];
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -56,6 +56,9 @@ pub struct ModJson {
     pub release: Option<Release>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub platforms: Vec<String>,
+    /// Frameworks this mod is, by id and version (kind "framework").
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub provides: BTreeMap<String, String>,
 }
 
 /// A mod folder as found on disk.
@@ -134,7 +137,17 @@ pub fn validate(m: &ModJson, dir: &Path, folder: Option<&str>) -> Vec<String> {
             }
         }
     }
-    if matches!(m.kind.as_str(), "script" | "plugin") {
+    if m.kind == "framework" {
+        if m.provides.is_empty() {
+            p.push("a framework mod must say what it provides (\"provides\": {\"scripthook-vi\": \"0.4.0\"})".into());
+        }
+        for (id, v) in &m.provides {
+            if semver::Version::parse(v).is_err() {
+                p.push(format!("provides {id} \"{v}\" is not semver"));
+            }
+        }
+    }
+    if matches!(m.kind.as_str(), "script" | "plugin" | "framework") {
         match &m.entry {
             None => p.push("entry is missing".into()),
             Some(e) => {
@@ -143,7 +156,7 @@ pub fn validate(m: &ModJson, dir: &Path, folder: Option<&str>) -> Vec<String> {
                     p.push(format!("entry \"{e}\" must be a path inside the mod folder"));
                 } else if !path.is_file() {
                     p.push(format!("entry file \"{e}\" is missing"));
-                } else if m.kind == "plugin" && !is_pe64(&path) {
+                } else if m.kind != "script" && !is_pe64(&path) {
                     p.push(format!("entry \"{e}\" is not a 64-bit Windows DLL"));
                 }
             }

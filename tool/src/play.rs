@@ -4,7 +4,7 @@
 use crate::game::{Config, Paths, Port};
 use crate::state::{self, Entry, State, Status};
 use serde::Serialize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 pub const LOADER_DLL: &str = "keystone-loader.dll";
@@ -44,18 +44,75 @@ pub fn prepare(p: &Paths, plan: &state::Plan) -> Result<Vec<String>, String> {
     }
     let mut list = String::from("# written by keystone; one mod per line: <id>\\t<dll>\r\n");
     let mut started = Vec::new();
+    let mut handed: std::collections::BTreeMap<PathBuf, Vec<(String, PathBuf)>> = Default::default();
     for id in &plan.order {
         let v = plan.mods.iter().find(|v| &v.id == id).unwrap();
-        if let Some(entry) = &v.entry {
-            list.push_str(&format!("{id}\t{entry}\r\n"));
-            started.push(id.clone());
+        let Some(entry) = &v.entry else { continue };
+        match &v.handed_to {
+            None => {
+                let fw = if v.kind == "framework" { "\tframework" } else { "" };
+                list.push_str(&format!("{id}\t{entry}{fw}\r\n"))
+            }
+            Some((fw, provider)) => {
+                let pdir = plan.mods.iter().find(|x| &x.id == provider).map(|x| x.dir.clone()).unwrap();
+                let plugins = framework_plugins(fw, &pdir).ok_or_else(|| format!("Keystone cannot hand mods to {fw} yet"))?;
+                handed.entry(plugins).or_default().push((id.clone(), PathBuf::from(entry)));
+            }
         }
+        started.push(id.clone());
+    }
+    // Every framework plugins folder Keystone placed files in before, plus today's.
+    let mut folders: Vec<PathBuf> = handed.keys().cloned().collect();
+    for v in &plan.mods {
+        for fw in ["scripthook-vi"] {
+            if let Some(f) = framework_plugins(fw, &v.dir) {
+                if f.join(PLACED).is_file() && !folders.contains(&f) {
+                    folders.push(f);
+                }
+            }
+        }
+    }
+    for folder in folders {
+        place(&folder, handed.get(&folder).map(Vec::as_slice).unwrap_or(&[]))?;
     }
     std::fs::write(p.boot.join("boot.txt"), list).map_err(|e| e.to_string())?;
     for f in ["results.txt", "faults.txt", "loading.json"] {
         let _ = std::fs::remove_file(p.state.join(f));
     }
     Ok(started)
+}
+
+const PLACED: &str = ".keystone-placed.txt";
+
+/// Where a framework, installed in `provider_dir`, loads its plugins from.
+fn framework_plugins(fw: &str, provider_dir: &Path) -> Option<PathBuf> {
+    match fw {
+        "scripthook-vi" => Some(provider_dir.join("shvi").join("plugins")),
+        _ => None,
+    }
+}
+
+/// Makes `folder` hold exactly the files Keystone hands it (`<id>.<ext>`),
+/// leaving the framework's own files alone. A list of what Keystone placed is
+/// kept in the folder, so turned-off or set-aside mods are taken out again.
+fn place(folder: &Path, mods: &[(String, PathBuf)]) -> Result<(), String> {
+    std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+    let list = folder.join(PLACED);
+    let before: Vec<String> = std::fs::read_to_string(&list).unwrap_or_default().lines().map(String::from).collect();
+    let mut now = Vec::new();
+    for (id, src) in mods {
+        let ext = src.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_else(|| "asi".into());
+        let name = format!("{id}.{ext}");
+        let dst = folder.join(&name);
+        if std::fs::read(src).ok() != std::fs::read(&dst).ok() {
+            std::fs::copy(src, &dst).map_err(|e| format!("cannot place {id} for its framework: {e}"))?;
+        }
+        now.push(name);
+    }
+    for old in before.iter().filter(|b| !now.contains(b)) {
+        let _ = std::fs::remove_file(folder.join(old));
+    }
+    std::fs::write(&list, now.join("\r\n")).map_err(|e| e.to_string())
 }
 
 /// The command that starts the port with the loader in its mods path.
@@ -101,14 +158,21 @@ pub fn run(cfg: &Config, p: &Paths, port: &Port, plan: &state::Plan, clean: bool
     let err = out.try_clone().map_err(|e| e.to_string())?;
     cmd.stdout(Stdio::from(out)).stderr(Stdio::from(err)).stdin(Stdio::null());
     state::log_line(p, "keystone", "INFO", "play", &format!("starting {} with {} mod(s){}", port.kind, started.len(), if clean { " (clean: no mods)" } else { "" }));
+    let crashes_before = newest_crash_report(port);
     let status = cmd.spawn().map_err(|e| format!("cannot start the port: {e}"))?.wait().map_err(|e| e.to_string())?;
     let code = status.code();
     let skipped = plan.mods.iter().filter(|v| v.state != State::Ok).map(|v| v.id.clone()).collect();
+    let port_crash_report = newest_crash_report(port) != crashes_before;
     let mut o = Outcome { planned: started, skipped, exit_code: code, crashed: false, blamed: None, set_aside: vec![], port_log: port_log.display().to_string() };
     if !clean {
-        settle(p, plan, &mut o);
+        settle(p, plan, &mut o, port_crash_report);
     }
     Ok(o)
+}
+
+/// The newest file in the port's `crashes` folder (larp-family ports write crash reports there).
+fn newest_crash_report(port: &Port) -> Option<std::time::SystemTime> {
+    std::fs::read_dir(port.dir.join("crashes")).ok()?.flatten().filter_map(|e| e.metadata().ok()?.modified().ok()).max()
 }
 
 /// Exit codes that are Windows crash statuses (0xC0000005 and friends).
@@ -118,7 +182,7 @@ fn crash_code(code: Option<i32>) -> bool {
 
 /// After the game closed: record the loader's results, and set aside the mod
 /// behind a crash.
-pub fn settle(p: &Paths, plan: &state::Plan, o: &mut Outcome) {
+pub fn settle(p: &Paths, plan: &state::Plan, o: &mut Outcome, port_crash_report: bool) {
     let mut st = state::read_status(p);
     st.build = plan.build.clone();
     let results = state::read_results(p);
@@ -156,8 +220,10 @@ pub fn settle(p: &Paths, plan: &state::Plan, o: &mut Outcome) {
     // Who to blame for a crash: the mod being loaded when the game died, else
     // the last mod with a fault on a game thread.
     let died_loading = loading.as_ref().and_then(|(m, stage)| (stage != "running").then(|| m.clone()).flatten());
-    let game_thread_fault = faults.iter().rev().find(|f| !f.stopped_thread);
-    o.crashed = crash_code(o.exit_code) || died_loading.is_some() || game_thread_fault.is_some();
+    // A fault on a game thread only counts when the game really went down: code may
+    // fault on purpose and handle it.
+    o.crashed = crash_code(o.exit_code) || port_crash_report || died_loading.is_some();
+    let game_thread_fault = faults.iter().rev().find(|f| f.kind == "in-game-thread").filter(|_| o.crashed);
     let blame = died_loading
         .map(|id| (id, "the game closed while this mod was loading".to_string()))
         .or_else(|| game_thread_fault.map(|f| (f.id.clone(), format!("{} at {}{} on a game thread", f.what, f.id, f.offset))));

@@ -103,6 +103,14 @@ pub fn loose_files(p: &Paths) -> Vec<String> {
 #[derive(Debug, Clone, Serialize)]
 pub struct Verdict {
     pub id: String,
+    #[serde(skip)]
+    pub kind: String,
+    /// The mod folder.
+    #[serde(skip)]
+    pub dir: std::path::PathBuf,
+    /// For a mod run by a framework: (framework id, the mod that provides it).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub handed_to: Option<(String, String)>,
     pub state: State,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub problems: Vec<String>,
@@ -142,11 +150,6 @@ pub fn check(p: &Paths, build: Option<&str>, status: &Status) -> Plan {
                         problems.push(format!("made for {} but this game is {b}", m.builds.join(", ")));
                     }
                 }
-                if let Some(fw) = &m.framework {
-                    if fw.id != "native" {
-                        problems.push(format!("needs the {} framework, which this version of Keystone does not hand mods to yet", fw.id));
-                    }
-                }
                 manifests.insert(id.clone(), m.clone());
             }
         }
@@ -170,7 +173,15 @@ pub fn check(p: &Paths, build: Option<&str>, status: &Status) -> Plan {
             }
         }
         let entry = f.manifest.as_ref().ok().and_then(|m| m.entry.as_ref()).map(|e| f.dir.join(e).display().to_string());
-        verdicts.insert(id.clone(), Verdict { id, state, problems, entry });
+        verdicts.insert(id.clone(), Verdict {
+            id,
+            state,
+            problems,
+            entry,
+            kind: f.manifest.as_ref().map(|m| m.kind.clone()).unwrap_or_default(),
+            dir: f.dir.clone(),
+            handed_to: None,
+        });
     }
 
     // Dependencies and conflicts, repeated until nothing changes (a broken
@@ -196,6 +207,24 @@ pub fn check(p: &Paths, build: Option<&str>, status: &Status) -> Plan {
                     None => why.push(format!("needs {dep}, which is not installed")),
                 }
             }
+            let mut provider = None;
+            if let Some(fw) = m.framework.as_ref().filter(|f| f.id != "native") {
+                let want = fw.version.as_deref().and_then(|v| semver::VersionReq::parse(v).ok());
+                let found = ok.iter().find(|pid| {
+                    manifests[*pid].provides.get(&fw.id).is_some_and(|v| {
+                        want.as_ref().is_none_or(|r| semver::Version::parse(v).is_ok_and(|v| r.matches(&v)))
+                    })
+                });
+                match found {
+                    Some(pid) => provider = Some((fw.id.clone(), pid.clone())),
+                    None => why.push(format!(
+                        "needs the {} framework{}: install it as a mod (a mod folder whose mod.json provides it)",
+                        fw.id,
+                        fw.version.as_deref().map(|v| format!(" {v}")).unwrap_or_default()
+                    )),
+                }
+            }
+            verdicts.get_mut(id).unwrap().handed_to = provider;
             for c in &m.conflicts {
                 if ok.contains(c) && c < id {
                     why.push(format!("conflicts with {c} (turn one of them off)"));
@@ -230,7 +259,11 @@ fn load_order(ok: &[String], m: &BTreeMap<String, model::ModJson>) -> (Vec<Strin
     let mut before: BTreeMap<&String, BTreeSet<&String>> = ok.iter().map(|i| (i, BTreeSet::new())).collect();
     for id in ok {
         let mm = &m[id];
-        for d in mm.requires.keys().chain(mm.load_after.iter()) {
+        let fw_providers: Vec<String> = match mm.framework.as_ref().filter(|f| f.id != "native") {
+            Some(f) => ok.iter().filter(|p| m[*p].provides.contains_key(&f.id)).cloned().collect(),
+            None => vec![],
+        };
+        for d in mm.requires.keys().chain(mm.load_after.iter()).chain(fw_providers.iter()) {
             if let Some(d) = set.get(d) {
                 before.get_mut(id).unwrap().insert(d);
             }
@@ -280,6 +313,8 @@ pub struct Fault {
     pub what: String,
     pub offset: String,
     pub stopped_thread: bool,
+    /// `stopped-thread`, `in-game-thread` or `framework`.
+    pub kind: String,
 }
 
 pub fn read_faults(p: &Paths) -> Vec<Fault> {
@@ -293,6 +328,7 @@ pub fn read_faults(p: &Paths) -> Vec<Fault> {
                 what: f[2].into(),
                 offset: f[3].into(),
                 stopped_thread: f[4] == "stopped-thread",
+                kind: f[4].to_string(),
             })
         })
         .collect()
@@ -399,5 +435,33 @@ mod tests {
     #[test]
     fn date() {
         assert_eq!(now_iso().len(), 20);
+    }
+}
+
+#[cfg(test)]
+mod framework_tests {
+    use super::*;
+    use crate::game::Paths;
+
+    fn put(p: &Paths, id: &str, json: &str) {
+        let d = p.mods.join(id);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("mod.json"), json).unwrap();
+    }
+
+    #[test]
+    fn framework_mods_are_handed_to_their_provider() {
+        let t = tempfile::tempdir().unwrap();
+        let p = Paths::new(t.path());
+        let base = r#""spec":1,"name":"x","version":"1.0.0","authors":["a"],"license":"MIT","builds":["*"]"#;
+        put(&p, "a.plug", &format!(r#"{{{base},"id":"a.plug","kind":"data","framework":{{"id":"scripthook-vi","version":">=0.4"}}}}"#));
+        let plan = check(&p, None, &Status::default());
+        assert_eq!(plan.mods[0].state, State::Broken, "no provider yet");
+        put(&p, "z.shvi", &format!(r#"{{{base},"id":"z.shvi","kind":"data","provides":{{"scripthook-vi":"0.4.0"}}}}"#));
+        let plan = check(&p, None, &Status::default());
+        let plug = plan.mods.iter().find(|v| v.id == "a.plug").unwrap();
+        assert_eq!(plug.state, State::Ok, "{:?}", plug.problems);
+        assert_eq!(plug.handed_to, Some(("scripthook-vi".into(), "z.shvi".into())));
+        assert_eq!(plan.order, vec!["z.shvi", "a.plug"]);
     }
 }

@@ -3,7 +3,7 @@
  *
  * A port loads this DLL from its own mods folder (larp-family ports: point
  * LARP_MODS_DIR at the folder holding it). It then:
- *   1. reads boot.txt beside itself: one mod per line, "<mod-id>\t<full path of its DLL>",
+ *   1. reads boot.txt beside itself: one mod per line, "<mod-id>\t<full path of its DLL>[\tframework]",
  *      in load order (the keystone tool writes it after checking the mods);
  *   2. loads each DLL with a guard around it, writing loading.json before each;
  *   3. watches for faults inside mod code: a fault in a thread the mod started is
@@ -27,10 +27,14 @@ typedef struct {
     wchar_t id[ID_LEN];
     ULONG_PTR base, end; /* image range once loaded */
     volatile LONG faults;
+    BOOL framework; /* a framework: its faults are recorded, never acted on (it may expect them) */
 } Mod;
 
 static Mod g_mods[MAX_MODS];
 static int g_count;
+static Mod g_extra_mods[MAX_MODS]; /* modules found inside mods\ that a framework loaded */
+static volatile LONG g_extra;
+static void image_range(HMODULE h, Mod *m);
 static wchar_t g_state[MAX_PATH]; /* ...\mods\.keystone */
 static CRITICAL_SECTION g_io;
 
@@ -109,6 +113,9 @@ static void result(const wchar_t *id, const char *state, const char *reason) {
 static Mod *mod_at(ULONG_PTR addr) {
     for (int i = 0; i < g_count; i++)
         if (g_mods[i].base && addr >= g_mods[i].base && addr < g_mods[i].end) return &g_mods[i];
+    LONG extra = g_extra < MAX_MODS ? g_extra : MAX_MODS;
+    for (LONG i = 0; i < extra; i++)
+        if (g_extra_mods[i].base && addr >= g_extra_mods[i].base && addr < g_extra_mods[i].end) return &g_extra_mods[i];
     return NULL;
 }
 
@@ -126,29 +133,72 @@ static const char *code_name(DWORD c) {
 
 static void stop_this_thread(void) { ExitThread(0xDEAD); }
 
+/* The mod that owns the code at `addr`: one the loader loaded, or else any module
+ * loaded from inside mods\ (for example an .asi a framework loaded). Its id is the
+ * first folder under mods\, or the file name for files Keystone handed to a
+ * framework (<plugins>\<mod-id>.asi). */
+static Mod *mod_for(ULONG_PTR addr) {
+    Mod *m = mod_at(addr);
+    if (m) return m;
+    HMODULE h = NULL;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            (LPCWSTR)addr, &h))
+        return NULL;
+    wchar_t path[MAX_PATH], root[MAX_PATH];
+    if (!GetModuleFileNameW(h, path, MAX_PATH)) return NULL;
+    wcscpy_s(root, MAX_PATH, g_state);
+    *wcsrchr(root, L'\\') = 0; /* ...\mods */
+    size_t n = wcslen(root);
+    if (_wcsnicmp(path, root, n) != 0 || path[n] != L'\\') return NULL;
+    wchar_t id[ID_LEN];
+    const wchar_t *rel = path + n + 1;
+    const wchar_t *file = wcsrchr(path, L'\\') + 1;
+    if (wcsstr(rel, L"\\shvi\\plugins\\") && wcschr(file, L'.') != wcsrchr(file, L'.')) {
+        wcsncpy_s(id, ID_LEN, file, _TRUNCATE); /* <author>.<name>.asi */
+        *wcsrchr(id, L'.') = 0;
+    } else {
+        wcsncpy_s(id, ID_LEN, rel, _TRUNCATE);
+        wchar_t *slash = wcschr(id, L'\\');
+        if (!slash) return NULL;
+        *slash = 0;
+    }
+    for (int i = 0; i < g_count; i++)
+        if (wcscmp(g_mods[i].id, id) == 0 && !g_mods[i].base) {
+            image_range(h, &g_mods[i]);
+            return &g_mods[i];
+        }
+    LONG i = InterlockedIncrement(&g_extra) - 1;
+    if (i >= MAX_MODS) return NULL;
+    Mod *x = &g_extra_mods[i];
+    wcscpy_s(x->id, ID_LEN, id);
+    image_range(h, x);
+    return x;
+}
+
 static LONG CALLBACK on_fault(PEXCEPTION_POINTERS ep) {
     DWORD code = ep->ExceptionRecord->ExceptionCode;
     const char *name = code_name(code);
     if (!name) return EXCEPTION_CONTINUE_SEARCH;
-    Mod *m = mod_at((ULONG_PTR)ep->ExceptionRecord->ExceptionAddress);
+    Mod *m = mod_for((ULONG_PTR)ep->ExceptionRecord->ExceptionAddress);
     if (!m) return EXCEPTION_CONTINUE_SEARCH; /* not ours to judge */
     LONG n = InterlockedIncrement(&m->faults);
+    if (n > 20) return EXCEPTION_CONTINUE_SEARCH; /* recorded enough */
     ULONG_PTR off = (ULONG_PTR)ep->ExceptionRecord->ExceptionAddress - m->base;
 
     /* Did the mod start this thread? Then stopping it cannot leave the game half-done. */
     ULONG_PTR start = 0;
     if (g_ntqit) g_ntqit(GetCurrentThread(), 9 /* ThreadQuerySetWin32StartAddress */, &start, sizeof start, NULL);
-    BOOL own_thread = start && mod_at(start) == m;
+    BOOL own_thread = start && mod_for(start) == m && !m->framework;
 
     char ida[ID_LEN], line[400], ts[32];
     WideCharToMultiByte(CP_UTF8, 0, m->id, -1, ida, sizeof ida, NULL, NULL);
     now_iso(ts, sizeof ts);
     _snprintf_s(line, sizeof line, _TRUNCATE, "%s\t%s\t%s\t+0x%llx\t%s\r\n", ts, ida, name, (unsigned long long)off,
-                own_thread ? "stopped-thread" : "in-game-thread");
+                own_thread ? "stopped-thread" : m->framework ? "framework" : "in-game-thread");
     wchar_t p[MAX_PATH];
     state_path(p, L"faults.txt");
     write_file(p, line, TRUE);
-    if (n <= 5)
+    if (n <= 5 && !m->framework)
         klog("ERROR", m->id, "run", "%s at %s+0x%llx in %s", name, ida, (unsigned long long)off,
              own_thread ? "a thread the mod started: that thread was stopped, the game keeps running"
                         : "a game thread: if the game closes now, this mod is the cause");
@@ -246,8 +296,11 @@ static void boot(HMODULE self) {
         wchar_t *tab = wcschr(line, L'\t');
         if (!tab || line[0] == L'#') continue;
         *tab = 0;
+        wchar_t *flags = wcschr(tab + 1, L'\t');
+        if (flags) *flags++ = 0;
         Mod *m = &g_mods[g_count++];
         wcsncpy_s(m->id, ID_LEN, line, _TRUNCATE);
+        m->framework = flags && wcsstr(flags, L"framework") != NULL;
         load_one(m, tab + 1);
     }
     fclose(f);

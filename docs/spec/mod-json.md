@@ -59,17 +59,33 @@ Rules:
 | `spec` | yes | Format version. `1` for this draft. |
 | `id` | yes | `<author>.<name>`, lowercase `a-z 0-9 -`, one dot. Matches the folder name. |
 | `name`, `version`, `description`, `authors`, `license` | yes | `version` is semver. `license` is an SPDX id or `LicenseRef-...`. |
-| `kind` | yes | `script` (run by a framework's script engine), `plugin` (a native `.asi`/`.dll`), `data` (loose files for a framework that serves them), `asset` (reserved until asset loading exists). |
+| `kind` | yes | `script` (run by a framework's script engine), `plugin` (a native `.asi`/`.dll`), `framework` (a mod framework itself, such as ScriptHook VI: loaded directly, and other mods are handed to it), `data` (loose files for a framework that serves them), `asset` (reserved until asset loading exists). |
 | `framework` | yes, except `data` | Which framework runs it, and which versions. Known ids: `scripthook-vi`, `vise`, `vicehook`, `native` (talks to the loader directly). |
 | `entry` | yes for `script`/`plugin` | The file the framework loads, relative to the mod folder. |
 | `builds` | yes | Build ids the mod was made for (section 3). `"*"` means "anything the framework supports". |
 | `requires`, `conflicts`, `loadAfter`, `loadBefore` | no | Other mods by id. `requires` takes semver ranges. |
 | `source` | no | Where the source lives. Strongly recommended: lets people build and check it. |
 | `release` | for publishing | Download link and SHA-256 of the packaged mod. Keystone and catalogs never host the file. |
+| `provides` | for `framework` | The frameworks this mod is, with their versions: `{ "scripthook-vi": "0.4.0" }`. A mod whose `framework.id` is `scripthook-vi` then needs a mod that provides it, in its version range, and loads after it. |
 | `platforms` | no | `["xbox-gdk"]` by default. A mod also built for PS5 lists `"ps5"` and its PS5 release separately. |
 
 Publishing a mod = a `mod.json` with `source` and `release` filled in. A catalog is just
 a list of those files; anyone can mirror it.
+
+### Handing mods to a framework
+
+A mod with `framework.id` other than `native` is not loaded by the loader. Before each
+start the tool places its `entry` file where the providing framework loads plugins from,
+named `<mod-id>.<ext>`, and takes out files it placed before that are no longer wanted
+(it keeps a list, `.keystone-placed.txt`, in that folder; the framework's own files are
+never touched). Known frameworks:
+
+| Framework id | Plugins folder, inside the providing mod's folder |
+|---|---|
+| `scripthook-vi` | `shvi\plugins\` |
+
+The loader still names the mod behind a fault in such a file: a module loaded from inside
+`mods\` belongs to the mod folder it is in, and a handed file to the mod in its name.
 
 ## 3. Build ids
 

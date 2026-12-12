@@ -97,3 +97,21 @@ Everything through `keystone`: `init` (VODKA, the player's usual arguments), `co
 | Run 2, no changes | the set-aside mod was left out, the game started; the mod whose thread crashes at 20 s was stopped and set aside; the game kept running until closed |
 | `list`, `doctor`, `log`, `fix` | report the states and reasons; `fix` refuses without `--yes` (exit 1) |
 | Saves | unchanged (byte for byte against the backup) |
+
+## Test 3: ScriptHook VI 0.4.0 as a Keystone mod, under VODKA (2026-12-12)
+
+ScriptHook VI's own mods-folder release (v0.4.0, checksum checked against its
+`SHA256SUMS.txt`) unpacked into `mods\modpapi.scripthook-vi\` with a `mod.json` of kind
+`framework` that provides `scripthook-vi` 0.4.0. Its `hello_engine.asi` sample moved out
+into a separate mod, `test.hello-shvi`, whose `framework` is `scripthook-vi`.
+
+| What | Result |
+|---|---|
+| VODKA is not on ScriptHook VI's list of supported hosts | It started anyway through Keystone: `Loaded from a mods folder by ...vodka.exe`, then `(mods-folder start)` once the game was mapped |
+| Native table | `native table: 41 bound, 2 denied, 0 id mismatches` (ScriptHook VI 0.4.0 ships its checked table; the older run on the same PC said `no native table for build 1794606036`) |
+| Hand-off | the tool placed `test.hello-shvi.asi` in ScriptHook VI's plugins folder; ScriptHook VI loaded it with its own five plugins: `ready: 6 plugin(s)` |
+| Loader fault watch | no faults recorded: ScriptHook VI's start-up and memory scans did not trip it |
+| Saves | unchanged |
+
+Not checked: the plugins' scripts running in story mode (they start once the story is
+loaded; the run was closed before that).

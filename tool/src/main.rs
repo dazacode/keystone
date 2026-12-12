@@ -391,7 +391,7 @@ pub fn doctor(c: &Ctx) -> Vec<Finding> {
     for n in plan.notes {
         add("info", n, "keystone convert <file> --id <author>.<name>");
     }
-    for f in state::read_faults(&c.paths).iter().filter(|f| !f.stopped_thread) {
+    for f in state::read_faults(&c.paths).iter().filter(|f| f.kind == "in-game-thread") {
         add("warn", format!("last run: {} {} at {}{} on a game thread", f.at, f.what, f.id, f.offset), "this mod can crash the game; keystone log <id>");
     }
     d
