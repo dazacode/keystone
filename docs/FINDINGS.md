@@ -64,3 +64,22 @@ Still to check at runtime (step 3): which port the ScriptHook VI run above used;
 VISE starts under VODKA and larp; whether a crash in a mod's start can be caught in
 process (structured exception handling around `LoadLibrary` and the mod's entry) on each
 port.
+
+## Test 1: the loader under VODKA (2026-12-12)
+
+Setup: VODKA (the port's usual command and settings) with `LARP_MODS_DIR` pointed at
+`<game>\mods\.keystone\boot\`, which holds only `keystone-loader.dll` and `boot.txt`.
+Three test mods (`tests/mods/test_mods.c`): one that works, one that crashes in its
+start-up, one whose own thread crashes 20 s later.
+
+| What | Result |
+|---|---|
+| VODKA loads the loader through its mods folder | yes: `Mod keystone-loader loaded` in VODKA's log; no injection needed |
+| Working mod | `ok`, its heartbeat kept ticking for the whole run |
+| Crash in start-up | Windows' own loader caught it (error 1114, "DLL initialization failed"); logged as `broken`, skipped, the game started |
+| Crash in the mod's own thread, mid-game | caught by the loader's fault watch; only that thread was stopped; logged as `set-aside` with the offset (`+0x1081`); the game kept rendering at 60 fps for more than a minute after, then was closed normally |
+| Saves | unchanged (compared byte for byte with a backup taken before the run) |
+
+Not covered yet: a crash in mod code that runs on a game thread (a hook). The loader
+records it in `faults.txt` with the mod's name, but cannot stop it without risking the
+game; the tool uses that record to name and set aside the mod before the next start.
