@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Keystone: the open mod loader for GTA VI (GTA 6 PC mods)</title>
+<meta name="description" content="Keystone is a free, open-source mod loader for GTA VI PC ports (VODKA, larp). One mods folder for every build, a simple mod.json format, ScriptHook VI support and a crash guard that names the broken mod.">
+<meta name="keywords" content="GTA 6 mods, GTA VI mods, GTA 6 mod loader, GTA VI mod loader, GTA 6 PC port, VODKA, larp, ScriptHook VI, ASI loader, GTA 6 mod menu, mod.json">
+<link rel="canonical" href="https://dazacode.github.io/keystone/">
+<meta name="theme-color" content="#0b0b0d">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Keystone">
+<meta property="og:title" content="Keystone: the open mod loader for GTA VI">
+<meta property="og:description" content="One mods folder for every GTA VI PC build. Drop a mod in, press play. If a mod crashes, Keystone names it and leaves it out next time.">
+<meta property="og:url" content="https://dazacode.github.io/keystone/">
+<meta property="og:image" content="https://dazacode.github.io/keystone/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Keystone: one mods folder for every GTA VI build">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Keystone: the open mod loader for GTA VI">
+<meta name="twitter:description" content="One mods folder for every GTA VI PC build. Open source. ScriptHook VI support. A crash guard that names the broken mod.">
+<meta name="twitter:image" content="https://dazacode.github.io/keystone/og.png">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Inter:wght@400;600;800&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "Keystone",
+  "description": "An open-source mod loader and mod format for GTA VI PC ports: one mods folder for every build, ScriptHook VI support, and a crash guard.",
+  "applicationCategory": "GameApplication",
+  "operatingSystem": "Windows",
+  "license": "https://opensource.org/licenses/MIT",
+  "url": "https://dazacode.github.io/keystone/",
+  "downloadUrl": "https://github.com/dazacode/keystone/releases/latest",
+  "codeRepository": "https://github.com/dazacode/keystone",
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+  "author": { "@type": "Person", "name": "dazacode", "url": "https://github.com/dazacode" }
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    { "@type": "Question", "name": "Does Keystone contain GTA VI or its files?",
+      "acceptedAnswer": { "@type": "Answer", "text": "No. Keystone contains no game files, game code, addresses or native tables, and hosts no mods. It is a folder convention, a small loader and a tool. You need your own game and a port." } },
+    { "@type": "Question", "name": "Which GTA VI PC ports does Keystone support?",
+      "acceptedAnswer": { "@type": "Answer", "text": "Keystone 0.1 supports the larp-family ports, VODKA and larp, tested on the Xbox Series build 1.0.2.1. More ports are planned." } },
+    { "@type": "Question", "name": "Does Keystone work with ScriptHook VI?",
+      "acceptedAnswer": { "@type": "Answer", "text": "Yes. ScriptHook VI 0.4+ installs as a Keystone mod, and mods that need it are handed to it automatically. VI Menu, a 190-feature mod menu, runs this way." } },
+    { "@type": "Question", "name": "What happens when a mod crashes?",
+      "acceptedAnswer": { "@type": "Answer", "text": "A mod that crashes while starting is skipped. One that crashes in its own thread is stopped while the game keeps running. One that takes the game down is named and left out of the next start." } }
+  ]
+}
+</script>
+<style>
+:root{--bg:#0b0b0d;--ink:#f2f2f2;--dim:#9a9aa2;--line:#23232a;--accent:#ff2e88;--panel:#131317}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 Inter,system-ui,-apple-system,"Segoe UI",sans-serif}
+a{color:var(--ink);text-decoration-color:var(--accent);text-underline-offset:3px}
+a:hover{color:var(--accent)}
+.wrap{max-width:1080px;margin:0 auto;padding:0 24px}
+header.top{display:flex;justify-content:space-between;align-items:center;padding:22px 0;border-bottom:1px solid var(--line)}
+.brand{font-family:Anton,Impact,sans-serif;font-size:26px;letter-spacing:.04em;text-transform:uppercase;text-decoration:none}
+nav a{margin-left:22px;font-weight:600;font-size:15px;text-decoration:none;color:var(--dim)}
+nav a:hover{color:var(--ink)}
+h1,h2{font-family:Anton,Impact,sans-serif;text-transform:uppercase;font-weight:400;letter-spacing:.01em;line-height:.95;margin:0}
+h1{font-size:clamp(52px,9vw,112px);margin:72px 0 20px}
+h1 span{color:var(--accent)}
+h2{font-size:clamp(34px,5vw,54px);margin:0 0 22px}
+h3{font-size:18px;margin:0 0 6px;font-weight:800}
+.lead{font-size:clamp(19px,2.2vw,23px);color:#d6d6dc;max-width:760px;margin:0 0 34px}
+.cta{display:flex;gap:14px;flex-wrap:wrap;margin-bottom:84px}
+.btn{display:inline-block;padding:15px 26px;font-weight:800;text-transform:uppercase;letter-spacing:.06em;font-size:14px;text-decoration:none;border:2px solid var(--ink)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#000}
+.btn.primary:hover{background:var(--ink);border-color:var(--ink);color:#000}
+.btn:hover{color:var(--ink)}
+section{padding:72px 0;border-top:1px solid var(--line)}
+.cols{display:grid;grid-template-columns:repeat(3,1fr);gap:28px}
+.cols p,.two p{color:var(--dim);margin:0}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:48px;align-items:start}
+code,pre{font-family:"JetBrains Mono",Consolas,monospace;font-size:14px}
+pre{background:var(--panel);border:1px solid var(--line);padding:18px 20px;overflow-x:auto;margin:0;line-height:1.55}
+p code{background:var(--panel);padding:2px 6px}
+.steps{counter-reset:s;list-style:none;padding:0;margin:0}
+.steps li{counter-increment:s;padding:16px 0 16px 56px;position:relative;border-bottom:1px solid var(--line)}
+.steps li::before{content:counter(s);position:absolute;left:0;top:10px;font-family:Anton,Impact,sans-serif;font-size:34px;color:var(--accent)}
+.steps li:last-child{border-bottom:0}
+table{width:100%;border-collapse:collapse;font-size:16px}
+td{padding:14px 0;border-bottom:1px solid var(--line);vertical-align:top}
+td:first-child{width:34%;font-weight:600;padding-right:20px}
+td:last-child{color:var(--dim)}
+.kicker{font-weight:800;text-transform:uppercase;letter-spacing:.14em;font-size:13px;color:var(--accent);margin-bottom:14px}
+details{border-bottom:1px solid var(--line);padding:18px 0}
+summary{cursor:pointer;font-weight:600;font-size:18px;list-style:none}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"+";float:right;color:var(--accent);font-weight:800}
+details[open] summary::after{content:"\2013"}
+details p{color:var(--dim);margin:10px 0 0;max-width:760px}
+footer{border-top:1px solid var(--line);padding:36px 0 60px;color:var(--dim);font-size:14px}
+@media (max-width:820px){.cols,.two{grid-template-columns:1fr}nav a{margin-left:14px}h1{margin-top:48px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+  <a class="brand" href="./">Keystone</a>
+  <nav><a href="#showcase">Showcase</a><a href="#start">Get started</a><a href="#creators">Creators</a><a href="https://github.com/dazacode/keystone">GitHub</a></nav>
+</header>
+
+<main>
+<h1>One mods folder.<br><span>Every GTA VI build.</span></h1>
+<p class="lead">Keystone is a free, open-source mod loader for GTA VI on PC ports. Drop a mod in, press play. If a mod crashes, Keystone names it and leaves it out next time, so your game still starts.</p>
+<div class="cta">
+  <a class="btn primary" href="https://github.com/dazacode/keystone/releases/latest">Download Keystone</a>
+  <a class="btn" href="#showcase">See it run a mod menu</a>
+</div>
+
+<section>
+  <div class="kicker">The problem</div>
+  <div class="two">
+    <h2>Same game.<br>Different rules.</h2>
+    <div>
+      <p>Every community PC build of GTA VI (VODKA, larp, CNF-Larp, VIctory) runs the same game program. What differs is where each port and each mod framework looks for mods. A mod made for one setup rarely works on another, and when one breaks, the game crashes and nobody knows which mod did it.</p>
+      <p style="margin-top:16px">GTA V, IV and San Andreas solved this with Ultimate ASI Loader and modloader. Keystone does the same for GTA VI, in the open.</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="kicker">How it works</div>
+  <h2>Three small pieces</h2>
+  <div class="cols">
+    <div><h3>mod.json</h3><p>One file describes a mod: what it is, which framework and game build it needs, where its source lives. It is also what a creator publishes.</p></div>
+    <div><h3>The loader</h3><p>Barebones. Loads the mods in <code>mods\</code> through the port's own hook and guards each one. A mod that crashes in its own thread is stopped; the game runs on.</p></div>
+    <div><h3>The tool</h3><p>A terminal UI for players: mods, status, live log, play. The same program with <code>--json</code> for scripts and AI agents that check and fix mods.</p></div>
+  </div>
+</section>
+
+<section id="showcase">
+  <div class="kicker">Showcase</div>
+  <div class="two">
+    <div>
+      <h2>VI Menu:<br>190+ features.<br>One evening.</h2>
+      <p>VI Menu is a GTA VI mod menu: god mode, no-clip, ped and vehicle spawning, weapons, time, weather and world controls. It runs on ScriptHook VI, under VODKA, a port ScriptHook VI doesn't even list as supported.</p>
+      <p style="margin-top:16px">Keystone joined three projects by three different people with two <code>mod.json</code> files. The framework says it <em>provides</em> <code>scripthook-vi</code>; the menu says it <em>needs</em> it. Keystone checks, orders and hands over. That is the whole point: the scene's pieces already existed. They just weren't connected.</p>
+      <p style="margin-top:22px"><a href="https://github.com/dazacode/keystone/blob/main/docs/SHOWCASE.md">Read the full story with logs</a> · <a href="https://github.com/dazacode/vi-menu">VI Menu on GitHub</a></p>
+    </div>
+<pre>&gt; keystone check
+ok   dazacode.vi-menu
+ok   modpapi.scripthook-vi
+Load order:
+  modpapi.scripthook-vi -&gt; dazacode.vi-menu
+
+&gt; keystone play
+ScriptHook VI core, ABI 1.12.
+  Loaded from a mods folder by vodka.exe
+native table: 0 id mismatches
+plugin dazacode.vi-menu.asi: load returned 0
+trainer: 194 features, 192 available</pre>
+  </div>
+</section>
+
+<section>
+  <div class="kicker">Crash guard</div>
+  <h2>Broken mods don't break the game</h2>
+  <table>
+    <tr><td>Mod crashes while starting</td><td>Skipped and marked broken. The game starts.</td></tr>
+    <tr><td>Mod crashes in its own thread</td><td>That thread is stopped. The game keeps running (tested: 60 fps for over a minute after).</td></tr>
+    <tr><td>Mod takes the game down</td><td>Keystone names it and leaves it out, so the next start works.</td></tr>
+    <tr><td>Your save</td><td>Never touched. Checked against a backup after every test run.</td></tr>
+  </table>
+</section>
+
+<section id="start">
+  <div class="kicker">Get started</div>
+  <div class="two">
+    <ol class="steps">
+      <li>Download <code>keystone-win64.zip</code> and unzip it. Keep <code>keystone.exe</code> and <code>keystone-loader.dll</code> together.</li>
+      <li>Point it at your game and port with <code>keystone init</code>.</li>
+      <li>Put mods in <code>&lt;game&gt;\mods\</code>, one folder each. Old loose <code>.asi</code>? <code>keystone convert</code> wraps it.</li>
+      <li>Run <code>keystone</code> and press <strong>P</strong> to play.</li>
+    </ol>
+<pre>keystone init --game "D:\Games\GTA6" ^
+  --port vodka --port-dir "D:\Games\vodka"
+
+keystone          # the TUI
+keystone play     # start with the mods that pass
+keystone doctor   # what's wrong, what to do
+keystone log &lt;id&gt; # one mod's log</pre>
+  </div>
+</section>
+
+<section id="creators">
+  <div class="kicker">For mod creators</div>
+  <div class="two">
+    <div>
+      <h2>Ship once.<br>Run everywhere.</h2>
+      <p>Add a <code>mod.json</code> next to your mod. <code>keystone validate</code> checks it, <code>keystone pack</code> makes the zip and its SHA-256 for your release. Your mod installs the same way on every port Keystone supports, and players get a clear log when something goes wrong.</p>
+      <p style="margin-top:22px"><a href="https://github.com/dazacode/keystone/blob/main/docs/spec/mod-json.md">The mod.json format</a></p>
+    </div>
+<pre>{
+  "spec": 1,
+  "id": "yourname.cool-mod",
+  "name": "Cool Mod",
+  "version": "1.0.0",
+  "authors": ["yourname"],
+  "license": "MIT",
+  "kind": "plugin",
+  "framework": {
+    "id": "scripthook-vi",
+    "version": "&gt;=0.4"
+  },
+  "entry": "cool_mod.asi",
+  "builds": ["xbox-1.0.2.1"]
+}</pre>
+  </div>
+</section>
+
+<section>
+  <div class="kicker">FAQ</div>
+  <details><summary>Does Keystone contain GTA VI or its files?</summary><p>No. No game files, game code, addresses or native tables, and no hosted mods. Keystone is a folder convention, a small loader and a tool. You need your own game and a port.</p></details>
+  <details><summary>Which ports and frameworks work?</summary><p>Keystone 0.1: the larp-family ports VODKA and larp, on the Xbox Series build 1.0.2.1, with ScriptHook VI 0.4+ and native DLL/ASI mods. VISE and ViceHook hand-off and more ports are next.</p></details>
+  <details><summary>Do I need VILauncher?</summary><p>No. Keystone works on its own. Launchers can build on it, and VILauncher will.</p></details>
+  <details><summary>Is it online-safe?</summary><p>Keystone is for single-player modding only.</p></details>
+  <details><summary>Can I contribute?</summary><p>Yes. Ports, frameworks, mod authors and launchers are all welcome. Open an issue or a pull request on GitHub.</p></details>
+</section>
+</main>
+
+<footer>
+  <p>Keystone is open source: MIT or Apache-2.0. <a href="https://github.com/dazacode/keystone">github.com/dazacode/keystone</a></p>
+  <p>A community project. Not affiliated with or endorsed by Rockstar Games or Take-Two Interactive. "Grand Theft Auto" and "GTA" are trademarks of their owners, used here only to say which game this works with.</p>
+</footer>
+</div>
+</body>
+</html>

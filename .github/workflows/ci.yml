@@ -3,7 +3,11 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
+
+permissions:
+  contents: write
 
 jobs:
   windows:
@@ -24,7 +28,14 @@ jobs:
           New-Item -ItemType Directory dist | Out-Null
           Copy-Item target\release\keystone.exe, out\keystone-loader.dll, README.md, LICENSE-MIT, LICENSE-APACHE dist\
           Compress-Archive dist\* keystone-win64.zip
+          (Get-FileHash keystone-win64.zip -Algorithm SHA256).Hash.ToLower() + "  keystone-win64.zip" | Out-File -Encoding ascii keystone-win64.zip.sha256
       - uses: actions/upload-artifact@v4
         with:
           name: keystone-win64
-          path: keystone-win64.zip
+          path: keystone-win64.zip*
+      - name: Release (tags)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" keystone-win64.zip keystone-win64.zip.sha256 --title "Keystone $GITHUB_REF_NAME" --notes-file .github/release-notes.md

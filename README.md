@@ -1,71 +1,137 @@
-# Keystone
+# Keystone: the open mod loader for GTA VI
 
-One mods folder for every GTA VI build.
+**One `mods` folder for every GTA VI PC build.** Drop a mod in, press play. If a mod crashes,
+Keystone tells you which one and leaves it out next time, so the game still starts.
 
-The community PC builds (ports) all run the same game, but every port and every mod
-framework loads mods from its own place, in its own way. A mod made for one setup
-rarely works on another, and when a mod breaks, the game crashes and nobody knows which
-mod did it.
+[Website](https://dazacode.github.io/keystone/) ·
+[Download](https://github.com/dazacode/keystone/releases/latest) ·
+[Showcase: VI Menu](docs/SHOWCASE.md) ·
+[mod.json format](docs/spec/mod-json.md)
 
-Keystone is a small, open standard and toolset that fixes that, in the spirit of
-Ultimate ASI Loader and *modloader* for the older GTA games:
+---
+
+Every community PC build of GTA VI (the ports: VODKA, larp, CNF-Larp, VIctory...) runs the
+**same game program**. What differs is where each port and each mod framework looks for mods
+and how it loads them. So a mod made for one setup rarely works on another, and when one
+breaks, the game crashes and nobody knows which mod did it.
+
+GTA V, IV and San Andreas solved this years ago with **Ultimate ASI Loader** and
+**modloader**: one folder, one convention, every mod. Keystone is that for GTA VI, and it is
+open, so ports, launchers and mod authors can all use it.
 
 | Piece | What it does |
 |---|---|
-| **`mod.json`** | One file that describes a mod: what it is, which framework and build it needs, and where its source and releases live. The same file is what you publish. |
-| **`keystone-loader.dll`** | Barebones. Finds the mods in `<game>\mods\`, hands each one to the framework it was made for (ScriptHook VI, VISE, ViceHook, ...), and guards each mod's start. A mod that fails is set aside; the game keeps running. |
-| **`keystone`** | One program, two faces. Run it alone for a **TUI** (mod list, status, live log, turn mods on/off, find the bad mod, play). Run it with commands and `--json` for **scripts and AI agents**. It also starts the game with the loader in place, because the ports don't load mods by themselves. |
+| **`mod.json`** | One small file that describes a mod: its id, version, which framework and game build it needs, and where its source and releases live. The same file is what a creator publishes. [Format](docs/spec/mod-json.md) |
+| **`keystone-loader.dll`** | Barebones. Loads the mods in `<game>\mods\` through the port's own mods hook, and guards each one: a mod that crashes in its own thread is stopped while the game keeps running. |
+| **`keystone`** | One program, two faces. Run it alone for a **TUI** (mod list, state, live log, on/off, fix, play). Run it with commands and `--json` for **scripts and AI agents**. |
 
-Keystone is not another mod framework and not a mod host. The frameworks keep doing
-what they do; Keystone is the layer between them and the ports. Launchers (VILauncher
-first) can use it, but nothing needs a launcher.
+Keystone is **not** another mod framework and **not** a mod host. ScriptHook VI, VISE and the
+others keep doing what they do; Keystone is the layer between them and the ports.
 
-## Status
+## Proof: VI Menu
 
-Early (0.1). Works with larp-family ports (VODKA, larp), tested on the Xbox Series build
-1.0.2.1: see [docs/FINDINGS.md](docs/FINDINGS.md). Plan and evidence:
-[docs/PLAN.md](docs/PLAN.md). Format: [docs/spec/mod-json.md](docs/spec/mod-json.md).
+[**VI Menu**](https://github.com/dazacode/vi-menu) is a GTA VI mod menu with 190+ features
+(god mode, no-clip, vehicle and ped spawning, weapons, time, weather, world). It went from
+idea to running in a live game in one evening, because every piece was already there and
+Keystone connected them:
 
-## Use
+1. **ScriptHook VI** 0.4.0 installed as a Keystone mod (`mods\modpapi.scripthook-vi\`) with a
+   `mod.json` saying it *provides* the `scripthook-vi` framework.
+2. **VI Menu** is a separate mod whose `mod.json` says it *needs* `scripthook-vi >=0.4`.
+   Keystone checks that, orders the two, and hands the menu to ScriptHook VI.
+3. ScriptHook VI ran under **VODKA**, a port it does not list as supported, because Keystone
+   loads it through VODKA's own mods folder.
 
-Put `keystone.exe` and `keystone-loader.dll` in the same folder (CI builds both:
-`keystone-win64.zip`), then:
+The whole story, with the logs: [docs/SHOWCASE.md](docs/SHOWCASE.md).
+
+## Quick start (players)
+
+1. Download `keystone-win64.zip` from [Releases](https://github.com/dazacode/keystone/releases/latest)
+   and unzip it anywhere (keep `keystone.exe` and `keystone-loader.dll` together).
+2. Tell it where your game and port are:
+   ```
+   keystone init --game "D:\Games\GTA6" --port vodka --port-dir "D:\Games\vodka"
+   ```
+3. Put mods in `<game>\mods\`, one folder per mod (each with its `mod.json`). Have an old loose
+   `.asi`/`.dll`? `keystone convert old-mod.asi --id someone.old-mod` makes it a mod folder.
+4. Run `keystone` and press **p** to play.
 
 ```
-keystone init --game "D:\Games\GTA6" --port vodka --port-dir "D:\Games\vodka"
 keystone            # the TUI: mods, state, log; p play, space on/off, f fix, d doctor
 keystone play       # check, start the game with the mods that pass, record what happened
 keystone list       # every mod: ok / broken / set-aside / disabled
 keystone doctor     # what is wrong and what to do
 keystone log <id>   # a mod's log
 keystone fix <id> --yes
-keystone convert old-mod.asi --id someone.old-mod   # a loose plugin into mods\<id>\
-keystone validate <mod folder>; keystone pack <mod folder>   # for creators
 ```
 
-Every command takes `--json`. Exit codes: 0 ok, 1 refused, 2 usage error, 3 failure.
+Every command takes `--json`. Exit codes: 0 ok, 1 refused, 2 usage error, 3 failure. An AI
+agent can run the whole loop: `doctor`, `log`, change the mod, `validate`, `play`.
 
-A mod that crashes in its own thread is stopped and the game keeps running. A mod that
-takes the game down is named after the crash and left out of the next start, so the
-next start works.
+## For mod creators
 
-Build: `cargo build --release` (the tool), `loader\build.cmd` (the loader, MSVC).
+Add a `mod.json` next to your mod:
+
+```json
+{
+  "spec": 1,
+  "id": "yourname.cool-mod",
+  "name": "Cool Mod",
+  "version": "1.0.0",
+  "authors": ["yourname"],
+  "license": "MIT",
+  "kind": "plugin",
+  "framework": { "id": "scripthook-vi", "version": ">=0.4" },
+  "entry": "cool_mod.asi",
+  "builds": ["xbox-1.0.2.1"]
+}
+```
+
+`keystone validate <folder>` checks it; `keystone pack <folder>` makes the zip and its SHA-256
+for your release. Your mod now installs the same way on every port Keystone supports.
+
+## What works today (0.1)
+
+| | |
+|---|---|
+| Ports | larp-family: **VODKA**, **larp**. Tested on the Xbox Series build 1.0.2.1. |
+| Frameworks | **ScriptHook VI** 0.4+ (mods handed to it as plugins), native DLL/ASI mods. |
+| Crash guard | A mod crashing at start is skipped; one crashing in its own thread is stopped while the game runs on; one taking the game down is named and set aside. [Test results](docs/FINDINGS.md) |
+| Planned | VISE and ViceHook hand-off, other ports, a catalog of links (no hosting), VILauncher integration. [Plan](docs/PLAN.md) |
+
+Build from source: `cargo build --release` (tool), `loader\build.cmd` (loader, MSVC).
+
+## FAQ
+
+**Is this legal? Does it contain the game?**
+No game files, game code, addresses, signatures or native tables are in this repository, and
+Keystone hosts no mods. It is a folder convention, a small loader and a tool. You need your own
+copy of the game and a port. Single-player modding only.
+
+**Do I need VILauncher?**
+No. Keystone works on its own. Launchers can use it; VILauncher will.
+
+**Which mods work?**
+Any mod with a `mod.json` for a framework Keystone supports. Loose `.asi`/`.dll` files can be
+converted with `keystone convert`.
+
+**A mod crashed my game. Now what?**
+Start again: Keystone already named the mod and set it aside. `keystone log <id>` shows why;
+`keystone fix <id> --yes` puts it back once it is fixed.
 
 ## Ground rules
 
-- **No game files** in this repository, ever: no executables, archives, assets, or
-  pieces of them.
-- **No game addresses, signatures or native tables** in this repository. Those belong
-  to the mod frameworks. Keystone only defines where such files go and reads them on the
-  player's PC.
-- **No mod hosting.** Mods are published by their creators (for example as GitHub
-  releases); Keystone points at them by link and checksum.
-- Single-player modding only.
+- **No game files**, ever: no executables, archives, assets, or pieces of them.
+- **No game addresses, signatures or native tables.** Those belong to the mod frameworks.
+- **No mod hosting.** Creators publish their mods; Keystone points at them by link and checksum.
+- Single-player only.
 
 ## License
 
 Code: MIT or Apache-2.0, at your option ([LICENSE-MIT](LICENSE-MIT),
-[LICENSE-APACHE](LICENSE-APACHE)). The specification text in `docs/spec/` is also
-available under CC BY 4.0.
+[LICENSE-APACHE](LICENSE-APACHE)). The specification in `docs/spec/` is also available under
+CC BY 4.0.
 
-Not affiliated with or endorsed by Rockstar Games or Take-Two Interactive.
+Keystone is a community project. Not affiliated with or endorsed by Rockstar Games or Take-Two
+Interactive. "Grand Theft Auto" and "GTA" are trademarks of their owners and are used here only
+to say which game this works with.
