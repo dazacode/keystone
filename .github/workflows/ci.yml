@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Tool tests
+        run: cargo test --locked
+      - name: Tool release build
+        run: cargo build --release --locked
+      - name: Loader and test mods (MSVC)
+        shell: cmd
+        run: loader\build.cmd
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item target\release\keystone.exe, out\keystone-loader.dll, README.md, LICENSE-MIT, LICENSE-APACHE dist\
+          Compress-Archive dist\* keystone-win64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: keystone-win64
+          path: keystone-win64.zip

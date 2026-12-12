@@ -1,0 +1,398 @@
+//! keystone: one tool for a GTA VI game folder's `mods\`.
+//! Run it alone for the TUI; run it with a command for the CLI (`--json` on
+//! every command, for scripts and AI agents). Exit codes: 0 ok, 1 refused,
+//! 2 usage error, 3 failure.
+
+mod game;
+mod model;
+mod pack;
+mod play;
+mod state;
+mod tui;
+
+use clap::{Parser, Subcommand};
+use game::{Config, Paths};
+use serde::Serialize;
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+#[derive(Parser)]
+#[command(name = "keystone", version, about = "One mods folder for every GTA VI build. Run without a command for the TUI.")]
+struct Cli {
+    /// The game folder (the one with game_scarlett_master.exe). Default: from `keystone init`.
+    #[arg(long, global = true)]
+    game: Option<PathBuf>,
+    /// Print JSON (for scripts and AI agents).
+    #[arg(long, global = true)]
+    json: bool,
+    #[command(subcommand)]
+    cmd: Option<Cmd>,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Remember the game folder and the port that starts it.
+    Init {
+        #[arg(long)]
+        port: Option<String>,
+        #[arg(long)]
+        port_dir: Option<PathBuf>,
+        /// series-s or series-x (larp-family ports).
+        #[arg(long)]
+        console: Option<String>,
+        /// Extra argument for the port (repeat for more).
+        #[arg(long = "arg", allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// The mods and their state.
+    List,
+    /// Check every mod against the game and each other; changes nothing.
+    Check,
+    /// Check, then start the game with the mods that passed; record what happened.
+    Play {
+        /// Start without any mods.
+        #[arg(long)]
+        clean: bool,
+    },
+    /// A mod's log (or Keystone's own, without an id).
+    Log {
+        id: Option<String>,
+        #[arg(short = 'n', default_value_t = 40)]
+        lines: usize,
+    },
+    /// Everything that is wrong, and what to do about it.
+    Doctor,
+    /// Try a set-aside or broken mod again: check it, and clear "set aside" if it passes.
+    Fix {
+        id: String,
+        /// Needed to change anything.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Turn a mod back on.
+    Enable { id: String },
+    /// Turn a mod off (moves it to mods\.disabled).
+    Disable { id: String },
+    /// Check one mod folder (for creators).
+    Validate { dir: PathBuf },
+    /// Zip a mod folder for a release and print its SHA-256.
+    Pack {
+        dir: PathBuf,
+        #[arg(long, default_value = "dist")]
+        out: PathBuf,
+    },
+    /// Make a loose .dll/.asi into a mod folder.
+    Convert {
+        file: PathBuf,
+        #[arg(long)]
+        id: String,
+        #[arg(long, default_value = "unknown")]
+        author: String,
+    },
+}
+
+/// A failure with its exit code.
+struct Fail(u8, String);
+
+impl From<String> for Fail {
+    fn from(s: String) -> Self {
+        Fail(3, s)
+    }
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    let json = cli.json;
+    match run(cli) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(Fail(code, msg)) => {
+            if json {
+                println!("{}", serde_json::json!({ "ok": false, "error": msg, "exit": code }));
+            }
+            eprintln!("keystone: {msg}");
+            ExitCode::from(code)
+        }
+    }
+}
+
+fn out<T: Serialize>(json: bool, value: &T, text: impl FnOnce()) {
+    if json {
+        println!("{}", serde_json::to_string_pretty(value).unwrap());
+    } else {
+        text();
+    }
+}
+
+pub struct Ctx {
+    pub cfg: Config,
+    pub paths: Paths,
+    pub build: Result<String, String>,
+}
+
+fn ctx(game: Option<PathBuf>) -> Result<Ctx, Fail> {
+    let mut cfg = game::load_config().unwrap_or_default();
+    if let Some(g) = game {
+        cfg.game = g;
+    }
+    if cfg.game.as_os_str().is_empty() {
+        return Err(Fail(2, "no game folder: run `keystone init --game <folder>` or pass --game".into()));
+    }
+    if !cfg.game.is_dir() {
+        return Err(Fail(3, format!("the game folder {} is missing", cfg.game.display())));
+    }
+    let paths = Paths::new(&cfg.game);
+    let build = game::detect_build(&cfg.game);
+    Ok(Ctx { cfg, paths, build })
+}
+
+fn run(cli: Cli) -> Result<(), Fail> {
+    let json = cli.json;
+    let Some(cmd) = cli.cmd else {
+        let c = ctx(cli.game)?;
+        return tui::run(c).map_err(|e| Fail(3, e));
+    };
+    match cmd {
+        Cmd::Init { port, port_dir, console, args } => {
+            let game = cli.game.ok_or_else(|| Fail(2, "init needs --game <folder>".into()))?;
+            if !game.join(game::GAME_EXE).is_file() {
+                return Err(Fail(3, format!("{} has no {}", game.display(), game::GAME_EXE)));
+            }
+            let mut cfg = game::load_config().unwrap_or_default();
+            cfg.game = game;
+            if let Some(kind) = port {
+                let dir = port_dir.ok_or_else(|| Fail(2, "--port needs --port-dir".into()))?;
+                let mut p = game::port_defaults(&kind, &dir);
+                if let Some(c) = console {
+                    if let Some(i) = p.args.iter().position(|a| a == "--console") {
+                        p.args[i + 1] = c;
+                    }
+                }
+                p.args.extend(args);
+                cfg.port = Some(p);
+            }
+            std::fs::create_dir_all(cfg.game.join("mods")).map_err(|e| Fail(3, e.to_string()))?;
+            game::save_config(&cfg).map_err(|e| Fail(3, e.to_string()))?;
+            let build = game::detect_build(&cfg.game);
+            out(json, &serde_json::json!({ "ok": true, "config": cfg, "build": build.as_ref().ok() }), || {
+                println!("Saved {}", game::config_path().display());
+                println!("Game:  {} ({})", cfg.game.display(), build.clone().unwrap_or_else(|e| e));
+                match &cfg.port {
+                    Some(p) => println!("Port:  {} in {}", p.kind, p.dir.display()),
+                    None => println!("Port:  not set (keystone init --port vodka --port-dir <folder>)"),
+                }
+            });
+        }
+        Cmd::List => {
+            let c = ctx(cli.game)?;
+            let st = state::read_status(&c.paths);
+            let plan = state::check(&c.paths, c.build.as_deref().ok(), &st);
+            out(json, &plan.mods, || {
+                if plan.mods.is_empty() {
+                    println!("No mods in {}", c.paths.mods.display());
+                }
+                for v in &plan.mods {
+                    println!("{:<10} {}{}", v.state.word(), v.id, v.problems.first().map(|p| format!("  ({p})")).unwrap_or_default());
+                }
+            });
+        }
+        Cmd::Check => {
+            let c = ctx(cli.game)?;
+            let st = state::read_status(&c.paths);
+            let plan = state::check(&c.paths, c.build.as_deref().ok(), &st);
+            out(json, &plan, || print_plan(&c, &plan));
+        }
+        Cmd::Play { clean } => {
+            let c = ctx(cli.game)?;
+            let port = c.cfg.port.clone().ok_or_else(|| Fail(2, "no port set: keystone init --game <folder> --port vodka --port-dir <folder>".into()))?;
+            if let Err(e) = &c.build {
+                return Err(Fail(1, format!("refusing to start: {e}")));
+            }
+            let st = state::read_status(&c.paths);
+            let plan = state::check(&c.paths, c.build.as_deref().ok(), &st);
+            if !json {
+                print_plan(&c, &plan);
+                println!("Starting {}... (close the game to come back here)", port.kind);
+            }
+            let o = play::run(&c.cfg, &c.paths, &port, &plan, clean)?;
+            out(json, &o, || {
+                println!("The game closed (exit {}).", o.exit_code.map(|c| format!("0x{:08X}", c as u32)).unwrap_or("?".into()));
+                if let Some((id, why)) = &o.blamed {
+                    println!("Crash caused by {id}: {why}. It is set aside for the next start.");
+                } else if o.crashed {
+                    println!("The game crashed, but no mod was running code at the time.");
+                }
+                for id in &o.set_aside {
+                    println!("Set aside: {id}  (keystone log {id})");
+                }
+            });
+        }
+        Cmd::Log { id, lines } => {
+            let c = ctx(cli.game)?;
+            let who = id.unwrap_or_else(|| "keystone".into());
+            let path = c.paths.mod_log(&who);
+            let t = state::tail(&path, lines);
+            out(json, &serde_json::json!({ "id": who, "file": path, "lines": t }), || {
+                if t.is_empty() {
+                    println!("No log for {who} yet.");
+                }
+                for l in &t {
+                    println!("{l}");
+                }
+            });
+        }
+        Cmd::Doctor => {
+            let c = ctx(cli.game)?;
+            let d = doctor(&c);
+            let bad = d.iter().any(|f| f.level == "error");
+            out(json, &d, || {
+                if d.is_empty() {
+                    println!("Nothing wrong found.");
+                }
+                for f in &d {
+                    println!("[{}] {}\n        -> {}", f.level, f.what, f.fix);
+                }
+            });
+            if bad && !json {
+                return Err(Fail(1, "problems found".into()));
+            }
+        }
+        Cmd::Fix { id, yes } => {
+            let c = ctx(cli.game)?;
+            let mut st = state::read_status(&c.paths);
+            let mut fresh = st.clone();
+            fresh.mods.remove(&id);
+            let plan = state::check(&c.paths, c.build.as_deref().ok(), &fresh);
+            let v = plan.mods.iter().find(|v| v.id == id).ok_or_else(|| Fail(3, format!("no mod {id}")))?;
+            if v.state != state::State::Ok {
+                let r = serde_json::json!({ "id": id, "fixed": false, "problems": v.problems });
+                out(json, &r, || {
+                    println!("{id} still has problems; Keystone cannot fix these itself:");
+                    for p in &v.problems {
+                        println!("  - {p}");
+                    }
+                });
+                return Err(Fail(3, format!("{id} is not fixed")));
+            }
+            if !yes {
+                return Err(Fail(1, format!("{id} passes its checks now; run again with --yes to clear \"set aside\" and load it next time")));
+            }
+            st.mods.remove(&id);
+            state::write_status(&c.paths, &mut st).map_err(|e| Fail(3, e.to_string()))?;
+            state::log_line(&c.paths, &id, "INFO", "fix", "checks pass: cleared, it loads at the next start");
+            out(json, &serde_json::json!({ "id": id, "fixed": true }), || println!("{id}: checks pass, it loads at the next start."));
+        }
+        Cmd::Enable { id } => {
+            let c = ctx(cli.game)?;
+            play::move_mod(&c.paths, &id, true).map_err(|e| Fail(3, e))?;
+            out(json, &serde_json::json!({ "id": id, "enabled": true }), || println!("{id} is on."));
+        }
+        Cmd::Disable { id } => {
+            let c = ctx(cli.game)?;
+            play::move_mod(&c.paths, &id, false).map_err(|e| Fail(3, e))?;
+            out(json, &serde_json::json!({ "id": id, "enabled": false }), || println!("{id} is off."));
+        }
+        Cmd::Validate { dir } => {
+            let m = model::read_manifest(&dir).map_err(|e| Fail(3, e))?;
+            let folder = dir.file_name().map(|f| f.to_string_lossy().into_owned());
+            let p = model::validate(&m, &dir, folder.as_deref());
+            out(json, &serde_json::json!({ "id": m.id, "ok": p.is_empty(), "problems": p }), || {
+                if p.is_empty() {
+                    println!("{} is valid.", m.id);
+                }
+                for x in &p {
+                    println!("  - {x}");
+                }
+            });
+            if !p.is_empty() {
+                return Err(Fail(3, format!("{} has {} problem(s)", m.id, p.len())));
+            }
+        }
+        Cmd::Pack { dir, out: dest } => {
+            let (zip, sha) = pack::pack(&dir, &dest).map_err(|e| Fail(3, e))?;
+            out(json, &serde_json::json!({ "file": zip, "sha256": sha }), || {
+                println!("{}\nsha256 {sha}", zip.display());
+                println!("Upload it as a release asset, then put its link and this sha256 in mod.json's \"release\".");
+            });
+        }
+        Cmd::Convert { file, id, author } => {
+            let c = ctx(cli.game)?;
+            let dir = pack::convert(&file, &c.paths.mods, &id, &author).map_err(|e| Fail(3, e))?;
+            out(json, &serde_json::json!({ "id": id, "dir": dir }), || {
+                println!("Made {}. Fill in its mod.json (name, version, license, builds) and check it with keystone check.", dir.display())
+            });
+        }
+    }
+    Ok(())
+}
+
+fn print_plan(c: &Ctx, plan: &state::Plan) {
+    println!("Game:  {} ({})", c.paths.game.display(), c.build.clone().unwrap_or_else(|e| e));
+    for v in &plan.mods {
+        println!("{:<10} {}", v.state.word(), v.id);
+        for p in &v.problems {
+            println!("           - {p}");
+        }
+    }
+    if !plan.order.is_empty() {
+        println!("Load order: {}", plan.order.join(" -> "));
+    }
+    for n in &plan.notes {
+        println!("Note: {n}");
+    }
+}
+
+#[derive(Serialize)]
+pub struct Finding {
+    pub level: &'static str,
+    pub what: String,
+    pub fix: String,
+}
+
+pub fn doctor(c: &Ctx) -> Vec<Finding> {
+    let mut d = Vec::new();
+    let mut add = |level, what: String, fix: &str| d.push(Finding { level, what, fix: fix.into() });
+    if let Err(e) = &c.build {
+        add("error", format!("game build: {e}"), "point --game at the folder with the game program, or add the build to the list");
+    }
+    match &c.cfg.port {
+        None => add("error", "no port set".into(), "keystone init --game <folder> --port vodka --port-dir <folder>"),
+        Some(p) => {
+            if !p.exe.as_ref().is_some_and(|e| p.dir.join(e).is_file()) {
+                add("error", format!("the port program is missing in {}", p.dir.display()), "check --port-dir in keystone init");
+            }
+        }
+    }
+    if play::loader_source().is_none() {
+        add("error", "keystone-loader.dll is not beside keystone.exe".into(), "put it there (it ships in the same zip)");
+    }
+    for dir in game::unguarded_folders(c.cfg.port.as_ref()) {
+        if let Ok(rd) = std::fs::read_dir(&dir) {
+            for e in rd.flatten() {
+                let n = e.file_name().to_string_lossy().to_ascii_lowercase();
+                if n.ends_with(".dll") || n.ends_with(".asi") {
+                    add(
+                        "warn",
+                        format!("{} loads without Keystone's guard (the port loads its own folder {})", e.file_name().to_string_lossy(), dir.display()),
+                        "keystone convert <file> --id <author>.<name>, then remove it from that folder",
+                    );
+                }
+            }
+        }
+    }
+    let st = state::read_status(&c.paths);
+    let plan = state::check(&c.paths, c.build.as_deref().ok(), &st);
+    for v in &plan.mods {
+        match v.state {
+            state::State::Broken => add("error", format!("{} is broken: {}", v.id, v.problems.join("; ")), "fix its mod.json or files, then keystone check"),
+            state::State::SetAside => add("warn", format!("{} is set aside: {}", v.id, v.problems.join("; ")), "keystone log <id> to see why; keystone fix <id> --yes to try again"),
+            _ => {}
+        }
+    }
+    for n in plan.notes {
+        add("info", n, "keystone convert <file> --id <author>.<name>");
+    }
+    for f in state::read_faults(&c.paths).iter().filter(|f| !f.stopped_thread) {
+        add("warn", format!("last run: {} {} at {}{} on a game thread", f.at, f.what, f.id, f.offset), "this mod can crash the game; keystone log <id>");
+    }
+    d
+}

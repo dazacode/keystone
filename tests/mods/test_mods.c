@@ -2,10 +2,12 @@
  *   1 good:        starts a thread that writes heartbeat.txt beside the DLL every 2 s
  *   2 crash-start: crashes inside its own start-up (DllMain)
  *   3 crash-later: starts a thread that crashes after 20 s
+ *   4 fastfail:    ends the whole game while it loads (__fastfail: no handler can catch it)
  * They touch nothing but their own folder. */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <stdio.h>
+#include <intrin.h>
 
 static wchar_t g_dir[MAX_PATH];
 
@@ -49,6 +51,8 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, LPVOID reserved) {
     *bad = 1;
 #elif TEST_KIND == 3
     CloseHandle(CreateThread(NULL, 0, crash_later, NULL, 0, NULL));
+#elif TEST_KIND == 4
+    __fastfail(7 /* FAST_FAIL_FATAL_APP_EXIT */);
 #endif
     return TRUE;
 }

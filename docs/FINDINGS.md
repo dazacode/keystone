@@ -83,3 +83,17 @@ start-up, one whose own thread crashes 20 s later.
 Not covered yet: a crash in mod code that runs on a game thread (a hook). The loader
 records it in `faults.txt` with the mod's name, but cannot stop it without risking the
 game; the tool uses that record to name and set aside the mod before the next start.
+
+## Test 2: the keystone tool under VODKA (2026-12-12)
+
+Everything through `keystone`: `init` (VODKA, the player's usual arguments), `convert`
+(three test DLLs into mod folders), a hand-made `mod.json` with seven mistakes, then two
+`keystone play` runs in a row, nothing changed in between.
+
+| What | Result |
+|---|---|
+| `check` | all seven mistakes in the bad `mod.json` reported, that mod skipped; the loose `viper_trainer.dll` in `mods\` noted as not in a mod folder |
+| Run 1: a mod that ends the game while it loads (`__fastfail`, nothing can catch it) | the game closed with 0xC0000409; the tool read `loading.json`, blamed that mod ("the game closed while this mod was loading") and set it aside |
+| Run 2, no changes | the set-aside mod was left out, the game started; the mod whose thread crashes at 20 s was stopped and set aside; the game kept running until closed |
+| `list`, `doctor`, `log`, `fix` | report the states and reasons; `fix` refuses without `--yes` (exit 1) |
+| Saves | unchanged (byte for byte against the backup) |
