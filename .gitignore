@@ -1,0 +1,8 @@
+/target/
+*.log
+.ci/
+/scratch/
+# never commit game files
+*.rpf
+*.xvd
+game_scarlett_master.*

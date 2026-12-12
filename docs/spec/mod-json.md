@@ -1,0 +1,134 @@
+# Keystone mod format, draft 0.1
+
+Status: draft. Everything here may change until 1.0.
+
+## 1. The mods folder
+
+Every game folder has one mods folder. Every port that runs that game uses it, so
+switching ports keeps your mods.
+
+```
+<game folder>\
+  game_scarlett_master.exe        (the game, untouched)
+  mods\
+    <mod-id>\                     one folder per mod
+      mod.json
+      ...the mod's files
+    .disabled\<mod-id>\           mods turned off (move a folder here by hand, or with the tool)
+    .keystone\
+      status.json                 ok / broken / set aside, and why (section 4)
+      loading.json                which mod the loader is working on right now (section 5)
+      logs\<mod-id>.log           one log per mod (section 6)
+      logs\keystone.log           the loader's own log
+```
+
+Rules:
+- The loader never writes outside `mods\`. The game's own files are never changed.
+- Removing `mods\` gives the plain game back.
+- A folder without `mod.json` is ignored and reported, not loaded.
+
+## 2. `mod.json`
+
+```json
+{
+  "spec": 1,
+  "id": "someone.bouncy-horn",
+  "name": "Bouncy Horn",
+  "version": "1.0.0",
+  "description": "Cars near you bounce when you honk.",
+  "authors": ["someone"],
+  "license": "MIT",
+  "kind": "script",
+  "framework": { "id": "vise", "version": ">=1.0" },
+  "entry": "main.luau",
+  "builds": ["xbox-1.0.2.1"],
+  "requires": { "someone.helper-lib": ">=0.2" },
+  "conflicts": ["other.horn-mod"],
+  "loadAfter": [],
+  "loadBefore": [],
+  "source": "https://github.com/someone/bouncy-horn",
+  "release": {
+    "url": "https://github.com/someone/bouncy-horn/releases/download/v1.0.0/bouncy-horn.zip",
+    "sha256": "..."
+  }
+}
+```
+
+| Field | Required | Meaning |
+|---|---|---|
+| `spec` | yes | Format version. `1` for this draft. |
+| `id` | yes | `<author>.<name>`, lowercase `a-z 0-9 -`, one dot. Matches the folder name. |
+| `name`, `version`, `description`, `authors`, `license` | yes | `version` is semver. `license` is an SPDX id or `LicenseRef-...`. |
+| `kind` | yes | `script` (run by a framework's script engine), `plugin` (a native `.asi`/`.dll`), `data` (loose files for a framework that serves them), `asset` (reserved until asset loading exists). |
+| `framework` | yes, except `data` | Which framework runs it, and which versions. Known ids: `scripthook-vi`, `vise`, `vicehook`, `native` (talks to the loader directly). |
+| `entry` | yes for `script`/`plugin` | The file the framework loads, relative to the mod folder. |
+| `builds` | yes | Build ids the mod was made for (section 3). `"*"` means "anything the framework supports". |
+| `requires`, `conflicts`, `loadAfter`, `loadBefore` | no | Other mods by id. `requires` takes semver ranges. |
+| `source` | no | Where the source lives. Strongly recommended: lets people build and check it. |
+| `release` | for publishing | Download link and SHA-256 of the packaged mod. Keystone and catalogs never host the file. |
+| `platforms` | no | `["xbox-gdk"]` by default. A mod also built for PS5 lists `"ps5"` and its PS5 release separately. |
+
+Publishing a mod = a `mod.json` with `source` and `release` filled in. A catalog is just
+a list of those files; anyone can mirror it.
+
+## 3. Build ids
+
+A build id names a game program, by what any player can check without opening it:
+`<platform>-<version>`, for example `xbox-1.0.2.1`. The tool identifies the player's
+build from the file version and the PE timestamp of `game_scarlett_master.exe`; a short
+public list maps those to build ids. That list holds identifiers only, never code or
+addresses.
+
+Ports are not part of the build id. Every port runs the same game program; which port
+starts it is recorded in logs and status, because a port can still clash with a mod
+(for example two things drawing an overlay).
+
+## 4. `status.json`
+
+Written by the loader and the tool, read by anything.
+
+```json
+{
+  "spec": 1,
+  "updated": "2026-12-11T22:14:03Z",
+  "build": "xbox-1.0.2.1",
+  "port": "vodka",
+  "mods": {
+    "someone.bouncy-horn": { "state": "ok" },
+    "other.broken-thing": {
+      "state": "set-aside",
+      "stage": "start",
+      "reason": "crashed during start (access violation)",
+      "since": "2026-12-11T22:14:02Z",
+      "log": "logs/other.broken-thing.log"
+    }
+  }
+}
+```
+
+States: `ok`, `broken` (failed a check before the game started: missing file, wrong
+build, missing framework, conflict), `set-aside` (failed or crashed while loading or
+running; skipped on the next start until fixed or turned back on), `disabled` (turned
+off by the player).
+
+## 5. `loading.json`
+
+The loader rewrites it each time it hands work to a mod: `{ "mod": "<id>", "stage":
+"start", "at": "<time>" }`. If the game dies, the tool reads it to name the mod that was
+running. If it can't tell, the tool narrows it down over the next starts by turning
+halves of the mods off (and says so).
+
+## 6. Logs
+
+One line per event:
+
+```
+2026-12-11T22:14:02.880Z WARN  other.broken-thing  start  crashed during start (access violation at plugin+0x1a2b)
+```
+
+`<time> <LEVEL> <mod-id or keystone> <stage> <message>`. Stages: `check`, `load`,
+`start`, `run`, `crash`, `fix`. Logs hold no player names or home-folder paths.
+
+## 7. The tool's exit codes
+
+`0` ok, `1` refused, `2` usage error, `3` failure. Every command takes `--json`.
