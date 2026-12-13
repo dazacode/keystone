@@ -1,0 +1,6 @@
+LIBRARY ViceHook
+EXPORTS
+    scriptRegister
+    scriptWait
+    logLine
+    showNotification

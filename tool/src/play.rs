@@ -44,27 +44,46 @@ pub fn prepare(p: &Paths, plan: &state::Plan) -> Result<Vec<String>, String> {
     }
     let mut list = String::from("# written by keystone; one mod per line: <id>\\t<dll>\r\n");
     let mut started = Vec::new();
-    let mut handed: std::collections::BTreeMap<PathBuf, Vec<(String, PathBuf)>> = Default::default();
+    let mut handed: std::collections::BTreeMap<PathBuf, Vec<(String, String, PathBuf)>> = Default::default();
     for id in &plan.order {
         let v = plan.mods.iter().find(|v| &v.id == id).unwrap();
         let Some(entry) = &v.entry else { continue };
         match &v.handed_to {
             None => {
-                let fw = if v.kind == "framework" { "\tframework" } else { "" };
+                let mut flags = Vec::new();
+                if v.kind == "framework" {
+                    flags.push("framework");
+                    // VISE's core does nothing when loaded: it is started with its folder.
+                    if v.provides.iter().any(|f| f == "vise") {
+                        flags.push("vise");
+                    }
+                }
+                let fw = if flags.is_empty() { String::new() } else { format!("\t{}", flags.join(",")) };
                 list.push_str(&format!("{id}\t{entry}{fw}\r\n"))
             }
             Some((fw, provider)) => {
                 let pdir = plan.mods.iter().find(|x| &x.id == provider).map(|x| x.dir.clone()).unwrap();
-                let plugins = framework_plugins(fw, &pdir).ok_or_else(|| format!("Keystone cannot hand mods to {fw} yet"))?;
-                handed.entry(plugins).or_default().push((id.clone(), PathBuf::from(entry)));
+                let folder = framework_plugins(fw, &pdir).ok_or_else(|| format!("Keystone cannot hand mods to {fw} yet"))?;
+                let files = handed.entry(folder).or_default();
+                if fw == "vise" {
+                    // A VISE mod's folder is laid out like VISE's own: plugins\, scripts\ (and mods\
+                    // for its file overrides). All of it goes to the same places in VISE's folder.
+                    for (rel, src) in vise_files(&v.dir) {
+                        files.push((id.clone(), rel, src));
+                    }
+                } else {
+                    let src = PathBuf::from(entry);
+                    let ext = src.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_else(|| "asi".into());
+                    files.push((id.clone(), format!("{id}.{ext}"), src));
+                }
             }
         }
         started.push(id.clone());
     }
-    // Every framework plugins folder Keystone placed files in before, plus today's.
+    // Every framework folder Keystone placed files in before, plus today's.
     let mut folders: Vec<PathBuf> = handed.keys().cloned().collect();
     for v in &plan.mods {
-        for fw in ["scripthook-vi"] {
+        for fw in HANDS_TO {
             if let Some(f) = framework_plugins(fw, &v.dir) {
                 if f.join(PLACED).is_file() && !folders.contains(&f) {
                     folders.push(f);
@@ -84,33 +103,84 @@ pub fn prepare(p: &Paths, plan: &state::Plan) -> Result<Vec<String>, String> {
 
 const PLACED: &str = ".keystone-placed.txt";
 
-/// Where a framework, installed in `provider_dir`, loads its plugins from.
+/// The frameworks Keystone hands mods to.
+pub const HANDS_TO: [&str; 3] = ["scripthook-vi", "vise", "vicehook"];
+
+/// Where a framework, installed in `provider_dir`, takes the files Keystone hands it.
 fn framework_plugins(fw: &str, provider_dir: &Path) -> Option<PathBuf> {
     match fw {
         "scripthook-vi" => Some(provider_dir.join("shvi").join("plugins")),
+        // VISE's own folder: it loads plugins\*.asi, runs scripts\*.luau and serves mods\.
+        "vise" => Some(provider_dir.to_path_buf()),
+        // ViceHook's .asi mods: run by VISE's own ViceHook.dll (MIT, ViceHook 0.6.0's exports), which
+        // VISE loads before it scans plugins\, so a mod's ViceHook.dll imports bind to it.
+        "vicehook" => Some(provider_dir.join("plugins")),
         _ => None,
     }
 }
 
-/// Makes `folder` hold exactly the files Keystone hands it (`<id>.<ext>`),
-/// leaving the framework's own files alone. A list of what Keystone placed is
-/// kept in the folder, so turned-off or set-aside mods are taken out again.
-fn place(folder: &Path, mods: &[(String, PathBuf)]) -> Result<(), String> {
+/// The folders of a VISE mod that are handed to VISE.
+const VISE_DIRS: [&str; 3] = ["plugins", "scripts", "mods"];
+
+/// Every file under a VISE mod's plugins\, scripts\ and mods\, as (path inside VISE's folder, file).
+pub fn vise_files(dir: &Path) -> Vec<(String, PathBuf)> {
+    fn walk(base: &Path, d: &Path, out: &mut Vec<(String, PathBuf)>) {
+        let Ok(rd) = std::fs::read_dir(d) else { return };
+        let mut items: Vec<_> = rd.flatten().map(|e| e.path()).collect();
+        items.sort();
+        for p in items {
+            if p.is_dir() {
+                walk(base, &p, out);
+            } else if let Ok(rel) = p.strip_prefix(base) {
+                out.push((rel.to_string_lossy().replace('/', "\\"), p.clone()));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for sub in VISE_DIRS {
+        walk(dir, &dir.join(sub), &mut out);
+    }
+    out
+}
+
+/// Makes `folder` hold exactly the files Keystone hands it, as (mod id, path
+/// inside the folder, source), leaving the framework's own files alone. A list
+/// of what Keystone placed is kept in the folder, so turned-off or set-aside
+/// mods are taken out again. A file Keystone did not place is never replaced.
+fn place(folder: &Path, mods: &[(String, String, PathBuf)]) -> Result<(), String> {
     std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
     let list = folder.join(PLACED);
     let before: Vec<String> = std::fs::read_to_string(&list).unwrap_or_default().lines().map(String::from).collect();
-    let mut now = Vec::new();
-    for (id, src) in mods {
-        let ext = src.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_else(|| "asi".into());
-        let name = format!("{id}.{ext}");
-        let dst = folder.join(&name);
-        if std::fs::read(src).ok() != std::fs::read(&dst).ok() {
+    let mut now: Vec<String> = Vec::new();
+    for (id, rel, src) in mods {
+        if now.iter().any(|n| n.eq_ignore_ascii_case(rel)) {
+            return Err(format!("{id} and another mod both have {rel}"));
+        }
+        let dst = folder.join(rel);
+        let ours = before.iter().any(|b| b.eq_ignore_ascii_case(rel));
+        let same = std::fs::read(src).ok() == std::fs::read(&dst).ok();
+        if dst.exists() && !ours && !same {
+            return Err(format!("{id} would replace {rel}, which belongs to its framework: rename it in the mod"));
+        }
+        if !same {
+            if let Some(parent) = dst.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
             std::fs::copy(src, &dst).map_err(|e| format!("cannot place {id} for its framework: {e}"))?;
         }
-        now.push(name);
+        now.push(rel.clone());
     }
-    for old in before.iter().filter(|b| !now.contains(b)) {
-        let _ = std::fs::remove_file(folder.join(old));
+    for old in before.iter().filter(|b| !now.iter().any(|n| n.eq_ignore_ascii_case(b))) {
+        let path = folder.join(old);
+        let _ = std::fs::remove_file(&path);
+        // Folders the removed file leaves empty go too, up to the framework's folder.
+        let mut d = path.parent();
+        while let Some(dir) = d.filter(|d| d.starts_with(folder) && *d != folder) {
+            if std::fs::remove_dir(dir).is_err() {
+                break;
+            }
+            d = dir.parent();
+        }
     }
     std::fs::write(&list, now.join("\r\n")).map_err(|e| e.to_string())
 }

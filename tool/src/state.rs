@@ -111,6 +111,9 @@ pub struct Verdict {
     /// For a mod run by a framework: (framework id, the mod that provides it).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub handed_to: Option<(String, String)>,
+    /// The frameworks this mod is (its mod.json's `provides`).
+    #[serde(skip)]
+    pub provides: Vec<String>,
     pub state: State,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub problems: Vec<String>,
@@ -181,6 +184,7 @@ pub fn check(p: &Paths, build: Option<&str>, status: &Status) -> Plan {
             kind: f.manifest.as_ref().map(|m| m.kind.clone()).unwrap_or_default(),
             dir: f.dir.clone(),
             handed_to: None,
+            provides: f.manifest.as_ref().map(|m| m.provides.keys().cloned().collect()).unwrap_or_default(),
         });
     }
 

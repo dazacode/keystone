@@ -83,6 +83,27 @@ never touched). Known frameworks:
 | Framework id | Plugins folder, inside the providing mod's folder |
 |---|---|
 | `scripthook-vi` | `shvi\plugins\` |
+| `vise` | the VISE mod's own folder: the mod's `plugins\`, `scripts\` and `mods\` are copied to the same places, names kept |
+| `vicehook` | `plugins\` (VISE's ViceHook bridge, `ViceHook.dll` in the VISE mod's folder, runs them) |
+
+A VISE mod is laid out like VISE's own folder, because VISE mods often come with
+files of their own beside the entry (a helper program, pictures, translations):
+
+```
+someone.car-shop\
+  mod.json                 "framework": { "id": "vise" }, "entry": "plugins/car-shop.asi"
+  plugins\car-shop.asi
+  plugins\CarShop\...      files the plugin uses
+  scripts\car-shop.luau
+```
+
+Keystone never replaces a file it did not place: a VISE mod with a file of the same
+name as one of VISE's own is refused until the mod renames it.
+
+The VISE mod itself (`kind: "framework"`, `entry: "vise_core.dll"`, `provides: { "vise": ..., "vicehook": ... }`)
+is loaded by the loader and started with `vise_core_bootstrap(<its folder>)` from a
+thread of the loader's, the way VISE's `xinput1_4.dll` stand-in starts it. Larp-family
+ports refuse stand-in system DLLs, so this is the way in on them.
 
 The loader still names the mod behind a fault in such a file: a module loaded from inside
 `mods\` belongs to the mod folder it is in, and a handed file to the mod in its name.

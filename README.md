@@ -95,9 +95,9 @@ for your release. Your mod now installs the same way on every port Keystone supp
 | | |
 |---|---|
 | Ports | larp-family: **VODKA**, **larp**. Tested on the Xbox Series build 1.0.2.1. |
-| Frameworks | **ScriptHook VI** 0.4+ (mods handed to it as plugins), native DLL/ASI mods. |
+| Frameworks | **ScriptHook VI** 0.4+ (mods handed to it as plugins), **VISE** 0.5+ (C/C++ plugins and Luau scripts; Keystone starts VISE itself, no `xinput1_4.dll` stand-in), **ViceHook** mods (run by VISE's MIT ViceHook bridge, ViceHook 0.6.0's API), native DLL/ASI mods. All of them at once, tested under VODKA. |
 | Crash guard | A mod crashing at start is skipped; one crashing in its own thread is stopped while the game runs on; one taking the game down is named and set aside. [Test results](docs/FINDINGS.md) |
-| Planned | VISE and ViceHook hand-off, other ports, a catalog of links (no hosting), VILauncher integration. [Plan](docs/PLAN.md) |
+| Planned | Other ports, a catalog of links (no hosting), VILauncher integration. [Plan](docs/PLAN.md) |
 
 Build from source: `cargo build --release` (tool), `loader\build.cmd` (loader, MSVC).
 

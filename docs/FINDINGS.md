@@ -115,3 +115,22 @@ into a separate mod, `test.hello-shvi`, whose `framework` is `scripthook-vi`.
 
 Not checked: the plugins' scripts running in story mode (they start once the story is
 loaded; the run was closed before that).
+
+## Test 2: VISE and ViceHook under VODKA (2026-12-13)
+
+Setup: VISE 0.5.0's Windows runner bundle as the mod `letilav0.vise` (its core, profiles,
+`vise-luau.asi`, `scripts\lib\`, `ViceHook.dll`; its trainer, M&K and file-override
+plugins in `plugins\.disabled`), ScriptHook VI 0.4.0 and two ScriptHook VI mods beside
+it, Palmshift 1.4.0-rc.1 (a VISE plugin + Luau script, built from source) and a ViceHook
+test mod (`tests/mods/vicehook_test.c`, imports `ViceHook.dll` by its import table).
+
+| What | Result |
+|---|---|
+| The loader starts VISE without its `xinput1_4.dll` stand-in | yes: VISE matched the game image, verified its natives and game UI hooks, loaded its plugins |
+| ScriptHook VI and VISE in the same game | both ran for the whole session |
+| VISE mod handed over (Palmshift: plugin, helper program, translations, script, icon) | loaded; its Luau script ran and put its tile on the in-game phone |
+| ViceHook mod handed over | VISE attached its ViceHook bridge, the mod's script started and logged a heartbeat every minute |
+
+Palmshift's own phone screen is drawn by a patched renderer that only its author's port
+build has; on VODKA the tile opens nothing. That is the mod's documented requirement,
+not the hand-off.

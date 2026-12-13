@@ -14,6 +14,8 @@ call :mod 1 good || exit /b 3
 call :mod 2 crash-start || exit /b 3
 call :mod 3 crash-later || exit /b 3
 call :mod 4 fastfail || exit /b 3
+lib /nologo /def:"%ROOT%\tests\mods\vicehook_imports.def" /machine:x64 /out:"%OUT%\obj\ViceHook.lib" >nul || exit /b 3
+cl /nologo /O2 /W4 /MT /LD /Fo"%OUT%\obj\vicehook_test.obj" "%ROOT%\tests\mods\vicehook_test.c" /Fe"%OUT%\test-vicehook.asi" /link /NOLOGO "%OUT%\obj\ViceHook.lib" || exit /b 3
 echo built: %OUT%
 exit /b 0
 :mod

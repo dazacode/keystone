@@ -3,7 +3,8 @@
  *
  * A port loads this DLL from its own mods folder (larp-family ports: point
  * LARP_MODS_DIR at the folder holding it). It then:
- *   1. reads boot.txt beside itself: one mod per line, "<mod-id>\t<full path of its DLL>[\tframework]",
+ *   1. reads boot.txt beside itself: one mod per line, "<mod-id>\t<full path of its DLL>[\tflags]",
+ *      flags: "framework" (a framework mod), "vise" (VISE's core, started with its folder),
  *      in load order (the keystone tool writes it after checking the mods);
  *   2. loads each DLL with a guard around it, writing loading.json before each;
  *   3. watches for faults inside mod code: a fault in a thread the mod started is
@@ -262,6 +263,58 @@ static void load_one(Mod *m, const wchar_t *path) {
     }
 }
 
+/* VISE's core (vise_core.dll) does nothing when it is loaded: its own stand-in
+ * xinput1_4.dll starts it with vise_core_bootstrap(<its folder>) from a thread of
+ * its own. VODKA refuses stand-in system DLLs, so Keystone does the same here: the
+ * folder is the VISE mod's, which holds its plugins\, scripts\ and profiles\. */
+typedef int(__cdecl *vise_bootstrap_t)(const wchar_t *root_dir);
+typedef struct {
+    Mod *m;
+    vise_bootstrap_t fn;
+    wchar_t root[MAX_PATH];
+} ViseStart;
+
+static DWORD WINAPI vise_thread(LPVOID arg) {
+    ViseStart *v = (ViseStart *)arg;
+    int ok = 0;
+    DWORD exc = 0;
+    __try {
+        ok = v->fn(v->root);
+    } __except (filter(GetExceptionCode(), &exc)) {
+        ok = 0;
+    }
+    if (exc) {
+        const char *n = code_name(exc);
+        klog("ERROR", v->m->id, "start", "VISE crashed while starting (%s, 0x%08lx)", n ? n : "exception", exc);
+    } else if (!ok) {
+        klog("ERROR", v->m->id, "start", "VISE refused to start: see vise.log in its folder");
+    } else {
+        klog("INFO", v->m->id, "start", "VISE started (it waits for the game, then loads its plugins and scripts)");
+    }
+    HeapFree(GetProcessHeap(), 0, v);
+    return 0;
+}
+
+static void start_vise(Mod *m, const wchar_t *path) {
+    HMODULE h = GetModuleHandleW(path);
+    vise_bootstrap_t fn = h ? (vise_bootstrap_t)(void *)GetProcAddress(h, "vise_core_bootstrap") : NULL;
+    if (!fn) {
+        klog("ERROR", m->id, "start", "no vise_core_bootstrap in its DLL: is the entry vise_core.dll?");
+        return;
+    }
+    ViseStart *v = (ViseStart *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof *v);
+    if (!v) return;
+    v->m = m;
+    v->fn = fn;
+    wcsncpy_s(v->root, MAX_PATH, path, _TRUNCATE);
+    wchar_t *slash = wcsrchr(v->root, L'\\');
+    if (slash) *slash = 0;
+    /* Not under the loader lock: started from a thread of its own, as VISE's stand-in does. */
+    HANDLE t = CreateThread(NULL, 0, vise_thread, v, 0, NULL);
+    if (t) CloseHandle(t);
+    else HeapFree(GetProcessHeap(), 0, v);
+}
+
 static void boot(HMODULE self) {
     wchar_t dir[MAX_PATH];
     GetModuleFileNameW(self, dir, MAX_PATH);
@@ -302,6 +355,7 @@ static void boot(HMODULE self) {
         wcsncpy_s(m->id, ID_LEN, line, _TRUNCATE);
         m->framework = flags && wcsstr(flags, L"framework") != NULL;
         load_one(m, tab + 1);
+        if (flags && wcsstr(flags, L"vise") && m->base) start_vise(m, tab + 1);
     }
     fclose(f);
     set_loading(NULL, "running");
