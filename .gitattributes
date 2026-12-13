@@ -1,0 +1,2 @@
+# Port patches must apply byte for byte: never convert their line endings.
+ports/**/*.patch -text
