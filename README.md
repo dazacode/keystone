@@ -97,6 +97,7 @@ for your release. Your mod now installs the same way on every port Keystone supp
 | Ports | larp-family: **VODKA**, **larp**. Tested on the Xbox Series build 1.0.2.1. |
 | Frameworks | **ScriptHook VI** 0.4+ (mods handed to it as plugins), **VISE** 0.5+ (C/C++ plugins and Luau scripts; Keystone starts VISE itself, no `xinput1_4.dll` stand-in), **ViceHook** mods (run by VISE's MIT ViceHook bridge, ViceHook 0.6.0's API), native DLL/ASI mods. All of them at once, tested under VODKA. |
 | Crash guard | A mod crashing at start is skipped; one crashing in its own thread is stopped while the game runs on; one taking the game down is named and set aside. [Test results](docs/FINDINGS.md) |
+| Port features | A mod can say it needs the port itself to do something (`"port": {"needs": ["phone-media"]}`). Keystone builds the port from its public source with a source patch on the player's PC, starts it in place of the stock program, rebuilds after a port update, and falls back to the stock port with a message when it can't. Tested: Palmshift drawn on the in-game phone under a patched VODKA 0.7.0. [Spec](docs/spec/ports.md) |
 | Planned | Other ports, a catalog of links (no hosting), VILauncher integration. [Plan](docs/PLAN.md) |
 
 Build from source: `cargo build --release` (tool), `loader\build.cmd` (loader, MSVC).

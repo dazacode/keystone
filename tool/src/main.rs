@@ -7,6 +7,7 @@ mod game;
 mod model;
 mod pack;
 mod play;
+mod ports;
 mod state;
 mod tui;
 
@@ -81,6 +82,11 @@ enum Cmd {
         #[arg(long, default_value = "dist")]
         out: PathBuf,
     },
+    /// Port features mods need (docs/spec/ports.md): what is needed and built.
+    Port {
+        #[command(subcommand)]
+        action: Option<PortCmd>,
+    },
     /// Make a loose .dll/.asi into a mod folder.
     Convert {
         file: PathBuf,
@@ -88,6 +94,16 @@ enum Cmd {
         id: String,
         #[arg(long, default_value = "unknown")]
         author: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum PortCmd {
+    /// Build the port from its source with the patches the mods need (or --feature).
+    Build {
+        /// A feature to build in (repeat for more). Default: what the mods that are on need.
+        #[arg(long = "feature")]
+        features: Vec<String>,
     },
 }
 
@@ -225,6 +241,36 @@ fn run(cli: Cli) -> Result<(), Fail> {
                     println!("Set aside: {id}  (keystone log {id})");
                 }
             });
+        }
+        Cmd::Port { action } => {
+            let c = ctx(cli.game)?;
+            let port = c.cfg.port.clone().ok_or_else(|| Fail(2, "no port set: keystone init --game <folder> --port vodka --port-dir <folder>".into()))?;
+            let st = state::read_status(&c.paths);
+            let plan = state::check(&c.paths, c.build.as_deref().ok(), &st);
+            match action {
+                None => {
+                    let needs = ports::needed(&plan);
+                    let version = ports::port_version(&port);
+                    let built = ports::cached(&c.paths);
+                    out(json, &serde_json::json!({ "port": port.kind, "version": version, "needs": needs, "built": built }), || {
+                        println!("Port:   {} {}", port.kind, version.clone().unwrap_or_else(|| "(version unknown)".into()));
+                        if needs.is_empty() {
+                            println!("Needs:  nothing (no mod that is on needs a port feature)");
+                        }
+                        for (f, ids) in &needs {
+                            let patch = version.as_deref().and_then(|v| ports::find_patch(&port.kind, f, v));
+                            println!("Needs:  {f}  for {}  (patch: {})", ids.join(", "), patch.map(|q| q.display().to_string()).unwrap_or_else(|| "none".into()));
+                        }
+                        for b in &built {
+                            println!("Built:  {} {} with {}  ({})", b.kind, b.version, b.features.join(", "), b.built);
+                        }
+                    });
+                }
+                Some(PortCmd::Build { features }) => {
+                    let b = ports::build(&c.paths, &port, &plan, &features, &|s| if !json { println!("{s}") })?;
+                    out(json, &b, || println!("Built {} {} with {}. `keystone play` uses it while a mod needs it.", b.kind, b.version, b.features.join(", ")));
+                }
+            }
         }
         Cmd::Log { id, lines } => {
             let c = ctx(cli.game)?;

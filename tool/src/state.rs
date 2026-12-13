@@ -114,6 +114,9 @@ pub struct Verdict {
     /// The frameworks this mod is (its mod.json's `provides`).
     #[serde(skip)]
     pub provides: Vec<String>,
+    /// Port features it needs (its mod.json's `port.needs`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub port_needs: Vec<String>,
     pub state: State,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub problems: Vec<String>,
@@ -185,6 +188,7 @@ pub fn check(p: &Paths, build: Option<&str>, status: &Status) -> Plan {
             dir: f.dir.clone(),
             handed_to: None,
             provides: f.manifest.as_ref().map(|m| m.provides.keys().cloned().collect()).unwrap_or_default(),
+            port_needs: f.manifest.as_ref().ok().and_then(|m| m.port.as_ref()).map(|n| n.needs.clone()).unwrap_or_default(),
         });
     }
 

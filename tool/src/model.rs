@@ -16,6 +16,14 @@ pub struct Framework {
     pub version: Option<String>,
 }
 
+/// `port` in mod.json: features the port must have for the mod to work
+/// fully, such as `phone-media` (an app drawn on the in-game phone).
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct PortNeeds {
+    #[serde(default)]
+    pub needs: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Release {
     pub url: String,
@@ -56,6 +64,9 @@ pub struct ModJson {
     pub release: Option<Release>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub platforms: Vec<String>,
+    /// What the mod needs the port itself to do (docs/spec/ports.md).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<PortNeeds>,
     /// Frameworks this mod is, by id and version (kind "framework").
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub provides: BTreeMap<String, String>,

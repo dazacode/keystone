@@ -218,7 +218,43 @@ pub fn port_command(cfg: &Config, p: &Paths, port: &Port) -> Result<Command, Str
 /// Starts the port and waits for it. `on_start` gets the process id.
 pub fn run(cfg: &Config, p: &Paths, port: &Port, plan: &state::Plan, clean: bool) -> Result<Outcome, String> {
     let started = if clean { Vec::new() } else { prepare(p, plan)? };
+    // Port features the mods need: a patched build of the port, if one fits.
+    let mut port = port.clone();
+    let mut features = Vec::new();
+    if !clean {
+        let mut choice = crate::ports::choose(p, &port, plan);
+        // No fitting build (none yet, the port updated, a patch changed): build
+        // one now. On any failure the stock port runs and the log says why.
+        let failed = crate::ports::failed_before(p, &port, plan);
+        if choice.built.is_none() && choice.buildable && failed.is_some() {
+            choice.fallback = Some("the patched port failed to build last time for this version and patch (see mods\\.keystone\\ports\\build-*.log; `keystone port build` tries again). Starting the stock port".into());
+        }
+        if choice.built.is_none() && choice.buildable && failed.is_none() {
+            let say = |s: &str| {
+                state::log_line(p, "keystone", "INFO", "port", s);
+                eprintln!("keystone: {s}");
+            };
+            say(&format!("{}: building a patched port first", choice.fallback.as_deref().unwrap_or("").trim_end_matches(". Starting the stock port")));
+            match crate::ports::build(p, &port, plan, &[], &say) {
+                Ok(_) => choice = crate::ports::choose(p, &port, plan),
+                Err(e) => choice.fallback = Some(format!("the patched port did not build: {e}. Starting the stock port")),
+            }
+        }
+        if let Some(why) = &choice.fallback {
+            state::log_line(p, "keystone", "WARN", "port", why);
+            eprintln!("keystone: {why}");
+        }
+        if let Some(b) = &choice.built {
+            state::log_line(p, "keystone", "INFO", "port", &format!("starting the patched {} {} ({}) as {}", b.kind, b.version, b.features.join(", "), choice.program.as_deref().unwrap_or("?")));
+            features = b.features.clone();
+        }
+        port.exe = choice.program.clone();
+    }
+    let port = &port;
     let mut cmd = port_command(cfg, p, port)?;
+    if !features.is_empty() {
+        cmd.env("KEYSTONE_PORT_FEATURES", features.join(","));
+    }
     if clean {
         cmd.env("LARP_NO_MODS", "1");
     }

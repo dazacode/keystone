@@ -67,6 +67,7 @@ Rules:
 | `source` | no | Where the source lives. Strongly recommended: lets people build and check it. |
 | `release` | for publishing | Download link and SHA-256 of the packaged mod. Keystone and catalogs never host the file. |
 | `provides` | for `framework` | The frameworks this mod is, with their versions: `{ "scripthook-vi": "0.4.0" }`. A mod whose `framework.id` is `scripthook-vi` then needs a mod that provides it, in its version range, and loads after it. |
+| `port` | no | What the mod needs the port itself to do: `{ "needs": ["phone-media"] }`. Keystone builds and starts a patched port while the mod is on, or the stock port with a message when it cannot ([ports.md](ports.md)). |
 | `platforms` | no | `["xbox-gdk"]` by default. A mod also built for PS5 lists `"ps5"` and its PS5 release separately. |
 
 Publishing a mod = a `mod.json` with `source` and `release` filled in. A catalog is just

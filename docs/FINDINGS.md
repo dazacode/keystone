@@ -134,3 +134,26 @@ test mod (`tests/mods/vicehook_test.c`, imports `ViceHook.dll` by its import tab
 Palmshift's own phone screen is drawn by a patched renderer that only its author's port
 build has; on VODKA the tile opens nothing. That is the mod's documented requirement,
 not the hand-off.
+
+## Test 5: port features, Palmshift on the phone under VODKA (2026-12-13)
+
+Palmshift 1.4 (piixell/palmshift) draws a car marketplace app on the in-game phone,
+but only with a patched renderer. Keystone's `phone-media` port feature does that
+for VODKA 0.7.0 (patch: `ports/vodka/phone-media/0.7.0.patch`, GPL-3.0 like VODKA).
+
+- `keystone port build`: cloned VODKA v0.7.0, `git apply --check` and apply, cargo
+  build in 4m55s (shared target folder). `keystone play` copied it beside the stock
+  program as `vodka.keystone.exe` and started it; `vodka.exe` was not touched.
+- VODKA's log: two phone-sized targets (R8G8B8A8_UNORM_SRGB, 512 x 1024), helper
+  started, "the app was opened", "the app is on the phone". The app showed on the
+  phone screen with the bank balance; d-pad, A and B worked.
+- Found in play: while the app was open the left stick was held still, and the app
+  reopened once by itself, so the player was stuck with the phone out. Fixed: the
+  sticks stay the game's, and the app closes when the phone screen stops being drawn
+  for 0.75 s. Why it reopened is not known yet.
+- After the patch changed, `keystone play` rebuilt the port by itself (~4 min) before
+  starting the game.
+- The Phone Media Bridge (a window over the phone, for ports without the feature)
+  stays idle when `KEYSTONE_PORT_FEATURES` names `phone-media`. Without that it had
+  started its own copy of the app too.
+
