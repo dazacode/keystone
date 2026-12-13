@@ -157,3 +157,7 @@ for VODKA 0.7.0 (patch: `ports/vodka/phone-media/0.7.0.patch`, GPL-3.0 like VODK
   stays idle when `KEYSTONE_PORT_FEATURES` names `phone-media`. Without that it had
   started its own copy of the app too.
 
+
+Screenshots (VODKA 0.7.0, 2026-12-13): [the Palmshift tile from VISE](images/palmshift/1-tile-on-vodka.jpg),
+[the bridge's window over the phone](images/palmshift/2-bridge-window.jpg),
+[drawn on the phone with the phone-media port feature](images/palmshift/3-on-the-phone.jpg).
