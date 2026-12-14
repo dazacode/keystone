@@ -186,3 +186,7 @@ The `phone-media` port feature stays for apps made for the DILIH native-home ren
 its patch is for VODKA 0.7.0 only, so on 0.7.1 a mod that needs it falls back to stock.
 
 Screenshot (VODKA 0.7.1, 2026-12-13): [Palmshift 0.1.1 on the phone, stock port](images/palmshift/4-0.1.1-on-stock-vodka.png).
+
+Found in play: a car bought and delivered through Palmshift spawns, but the game does not
+treat it as the player's car (no blue car icon with the J): [screenshot](images/palmshift/5-delivered-car-not-owned.png).
+Reported to Palmshift.
