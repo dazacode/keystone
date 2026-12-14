@@ -1,5 +1,8 @@
 **Keystone: the open mod loader for GTA VI PC ports.** One `mods` folder for every build. Drop a mod in, press play. If a mod crashes, Keystone names it and leaves it out next time.
 
+### New in 0.2
+- `keystone prepare` and `keystone settle`, for launchers that start the port themselves: `prepare` checks the mods and writes the loader and load list, then prints the environment the port needs (`LARP_MODS_DIR`); `settle`, after the port closes with its exit code, records what the loader saw and sets aside the mod behind a crash. `keystone play` works as before. VILauncher uses them for its Mods tab.
+
 ### What's in 0.1
 - `keystone.exe`: TUI and CLI (`play`, `list`, `doctor`, `log`, `fix`, `convert`, `validate`, `pack`; `--json` on every command, for scripts and AI agents).
 - `keystone-loader.dll`: loads the mods in `<game>\mods\` through the port's own mods hook and guards each one.
