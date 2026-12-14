@@ -28,7 +28,7 @@ jobs:
           New-Item -ItemType Directory dist | Out-Null
           Copy-Item target\release\keystone.exe, out\keystone-loader.dll, README.md, LICENSE-MIT, LICENSE-APACHE dist\
           Compress-Archive dist\* keystone-win64.zip
-          (Get-FileHash keystone-win64.zip -Algorithm SHA256).Hash.ToLower() + "  keystone-win64.zip" | Out-File -Encoding ascii keystone-win64.zip.sha256
+          [IO.File]::WriteAllText("$PWD\keystone-win64.zip.sha256", (Get-FileHash keystone-win64.zip -Algorithm SHA256).Hash.ToLower() + "  keystone-win64.zip`n")
       - uses: actions/upload-artifact@v4
         with:
           name: keystone-win64
