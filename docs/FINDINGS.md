@@ -182,6 +182,8 @@ a `kind: "script"` mod (`entry: "scripts/palmshift_rt.luau"`), no `port.needs`.
   0.7.1 throttles pipeline workers on low commit ("Low Windows commit - up to 2 workers")
   instead of failing.
 
+  ![VODKA 0.7.1 compiling pipelines with the low-commit warning, up to 2 workers](images/vodka-0.7.1-low-commit-workers.png)
+
 The `phone-media` port feature stays for apps made for the DILIH native-home renderer;
 its patch is for VODKA 0.7.0 only, so on 0.7.1 a mod that needs it falls back to stock.
 
