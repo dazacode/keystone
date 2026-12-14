@@ -55,6 +55,26 @@ enum Cmd {
         #[arg(long)]
         clean: bool,
     },
+    /// For launchers that start the port themselves: check, then write the loader and the
+    /// load list (no port build, nothing started). Prints the environment for the port.
+    Prepare {
+        /// The port's folder: notes its newest crash report, so `settle` can tell a new one.
+        #[arg(long)]
+        port_dir: Option<PathBuf>,
+    },
+    /// For launchers, after the port they started closed: record what the loader saw and
+    /// set aside the mod behind a crash.
+    Settle {
+        /// The port process's exit code: decimal or 0x-hex (0xC0000005).
+        #[arg(long, allow_hyphen_values = true)]
+        exit_code: String,
+        /// The port's folder (default: the one given to `prepare`, else `keystone init`'s).
+        #[arg(long)]
+        port_dir: Option<PathBuf>,
+        /// The port's output, if the launcher kept it (shown in the outcome).
+        #[arg(long)]
+        port_log: Option<PathBuf>,
+    },
     /// A mod's log (or Keystone's own, without an id).
     Log {
         id: Option<String>,
@@ -230,17 +250,54 @@ fn run(cli: Cli) -> Result<(), Fail> {
                 println!("Starting {}... (close the game to come back here)", port.kind);
             }
             let o = play::run(&c.cfg, &c.paths, &port, &plan, clean)?;
-            out(json, &o, || {
-                println!("The game closed (exit {}).", o.exit_code.map(|c| format!("0x{:08X}", c as u32)).unwrap_or("?".into()));
-                if let Some((id, why)) = &o.blamed {
-                    println!("Crash caused by {id}: {why}. It is set aside for the next start.");
-                } else if o.crashed {
-                    println!("The game crashed, but no mod was running code at the time.");
+            out(json, &o, || print_outcome(&o));
+        }
+        Cmd::Prepare { port_dir } => {
+            let c = ctx(cli.game)?;
+            if let Err(e) = &c.build {
+                return Err(Fail(1, format!("refusing to prepare: {e}")));
+            }
+            if !play::loader_source().is_some_and(|l| l.is_file()) {
+                return Err(Fail(1, "keystone-loader.dll is not beside keystone.exe (or set KEYSTONE_LOADER)".into()));
+            }
+            let st = state::read_status(&c.paths);
+            let plan = state::check(&c.paths, c.build.as_deref().ok(), &st);
+            let r = play::prepare_launch(&c.paths, &plan)?;
+            play::write_marker(&c.paths, port_dir.as_deref())?;
+            state::log_line(
+                &c.paths,
+                "keystone",
+                "INFO",
+                "play",
+                &format!("prepared {} mod(s) for a launcher to start the port{}", r.planned.len(), if r.needs_port_features.is_empty() { "" } else { " (some need port features a stock port lacks)" }),
+            );
+            if !r.needs_port_features.is_empty() {
+                state::log_line(&c.paths, "keystone", "WARN", "port", &format!("port features needed by {}; a stock port started by a launcher does not have them", r.needs_port_features.join(", ")));
+            }
+            out(json, &r, || {
+                print_plan(&c, &plan);
+                println!("Prepared {} mod(s). Start the port with:", r.planned.len());
+                for (k, v) in &r.env {
+                    println!("  {k}={v}");
                 }
-                for id in &o.set_aside {
-                    println!("Set aside: {id}  (keystone log {id})");
+                println!("Loader: {}", r.loader.display());
+                if !r.needs_port_features.is_empty() {
+                    println!("Warning: these mods need port features a stock port does not have: {} (keystone port).", r.needs_port_features.join(", "));
                 }
+                println!("When the port closes: keystone settle --exit-code <code>");
             });
+        }
+        Cmd::Settle { exit_code, port_dir, port_log } => {
+            let c = ctx(cli.game)?;
+            let code = play::parse_exit_code(&exit_code).map_err(|e| Fail(2, e))?;
+            let st = state::read_status(&c.paths);
+            let plan = state::check(&c.paths, c.build.as_deref().ok(), &st);
+            let port_dir = port_dir.or_else(|| play::marker_port_dir(&c.paths)).or_else(|| c.cfg.port.as_ref().map(|p| p.dir.clone()));
+            let crash_report = play::new_crash_report(&c.paths, port_dir.as_deref());
+            let log = port_log.map(|l| l.display().to_string()).unwrap_or_default();
+            let o = play::finish(&c.paths, &plan, play::planned(&plan), Some(code), crash_report, log, false);
+            play::clear_marker(&c.paths);
+            out(json, &o, || print_outcome(&o));
         }
         Cmd::Port { action } => {
             let c = ctx(cli.game)?;
@@ -369,6 +426,18 @@ fn run(cli: Cli) -> Result<(), Fail> {
         }
     }
     Ok(())
+}
+
+fn print_outcome(o: &play::Outcome) {
+    println!("The game closed (exit {}).", o.exit_code.map(|c| format!("0x{:08X}", c as u32)).unwrap_or("?".into()));
+    if let Some((id, why)) = &o.blamed {
+        println!("Crash caused by {id}: {why}. It is set aside for the next start.");
+    } else if o.crashed {
+        println!("The game crashed, but no mod was running code at the time.");
+    }
+    for id in &o.set_aside {
+        println!("Set aside: {id}  (keystone log {id})");
+    }
 }
 
 fn print_plan(c: &Ctx, plan: &state::Plan) {

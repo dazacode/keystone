@@ -34,6 +34,10 @@ The stock program runs, with a message in Keystone's log, when:
 
 A mod whose feature is missing still loads; it decides what to do without it.
 
+A launcher that starts the port itself (`keystone prepare`, then `keystone settle`; see
+the README) always starts its own, stock program: `prepare` builds nothing and lists the
+mods whose features that port lacks in `needs_port_features`, so the launcher can warn.
+
 ## Patches
 
 A patch is a source diff, never a program: `ports\<kind>\<feature>\<version>.patch`

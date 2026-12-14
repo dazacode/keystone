@@ -63,10 +63,35 @@ keystone list       # every mod: ok / broken / set-aside / disabled
 keystone doctor     # what is wrong and what to do
 keystone log <id>   # a mod's log
 keystone fix <id> --yes
+keystone prepare    # for launchers: write the loader and load list, start nothing
+keystone settle --exit-code <code>   # for launchers: after the port they started closed
 ```
 
 Every command takes `--json`. Exit codes: 0 ok, 1 refused, 2 usage error, 3 failure. An AI
 agent can run the whole loop: `doctor`, `log`, change the mod, `validate`, `play`.
+
+### For launchers
+
+A launcher that starts the port itself (VILauncher, for one) splits `play` in two, so
+Keystone still checks, loads and guards the mods:
+
+1. `keystone prepare [--port-dir <port folder>] --json` checks the mods like `play`,
+   writes `mods\.keystone\boot\` (the loader and the load list) and hands files to
+   frameworks. It builds no patched port and starts nothing. It prints
+   `{"env": {"LARP_MODS_DIR": "<boot folder>"}, "planned": [...], "skipped": [...],
+   "needs_port_features": [...], "loader": "<boot folder>\\keystone-loader.dll"}`.
+   Start the port with `env` added to its environment. `needs_port_features` lists the mods
+   whose `port.needs` a stock port cannot meet: warn the player (`keystone play` would
+   start a patched port instead). With `--port-dir`, the port's newest crash report is
+   noted in `mods\.keystone\launch.json`, so `settle` can tell a new one (`settle` uses that
+   folder when it gets no `--port-dir`, else the one from `keystone init`). Exit 1 when the game build is unknown or
+   `keystone-loader.dll` is missing.
+2. `keystone settle --exit-code <code> [--port-dir <port folder>] [--port-log <file>] --json`
+   after the port closed: records what the loader saw in `status.json` and sets aside the
+   mod behind a crash, as `play` does. `<code>` is decimal or hex (`0xC0000005`). It prints
+   the same outcome as `keystone play --json` and exits 0 even when a mod was set aside.
+
+Neither needs a port set with `keystone init`: `--game` (or the saved game folder) is enough.
 
 ## For mod creators
 
