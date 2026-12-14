@@ -46,4 +46,4 @@ versions that have it.
 
 | Feature | Ports | What it does |
 | --- | --- | --- |
-| `phone-media` | vodka | The phone app protocol of the DILIH "native-home" renderer (`MM_PHONE_MEDIA`, Palmshift 1.4): the helper's 512 x 1024 picture goes into the phone screen's own render target, and the pad's d-pad, A, B and X go to the app while it is open. The port sets `PHONE_MEDIA_RENDERER=larp` so a bridge that would show the app in a window stays idle. |
+| `phone-media` | vodka | The phone app protocol of the DILIH "native-home" renderer (`MM_PHONE_MEDIA`, Palmshift 1.4; Palmshift 0.1.1 and later draw on the phone through VISE and need nothing): the helper's 512 x 1024 picture goes into the phone screen's own render target, and the pad's d-pad, A, B and X go to the app while it is open. The port sets `PHONE_MEDIA_RENDERER=larp` so a bridge that would show the app in a window stays idle. |

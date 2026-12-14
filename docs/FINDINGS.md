@@ -161,3 +161,28 @@ for VODKA 0.7.0 (patch: `ports/vodka/phone-media/0.7.0.patch`, GPL-3.0 like VODK
 Screenshots (VODKA 0.7.0, 2026-12-13): [the Palmshift tile from VISE](images/palmshift/1-tile-on-vodka.jpg),
 [the bridge's window over the phone](images/palmshift/2-bridge-window.jpg),
 [drawn on the phone with the phone-media port feature](images/palmshift/3-on-the-phone.jpg).
+
+## Test 6: Palmshift 0.1.1 as a plain VISE script, stock VODKA 0.7.1 (2026-12-13)
+
+Palmshift 0.1.1 dropped the helper program, the ASI plugin and the patched renderer:
+it is one Luau script (`palmshift_rt.luau`, an icon and seven photo sheets) that makes
+its own render target and puts it on the phone model through VISE 0.5.0. Installed as
+a `kind: "script"` mod (`entry: "scripts/palmshift_rt.luau"`), no `port.needs`.
+
+- `keystone check` passed; `keystone port` reports that no mod needs a port feature,
+  so `keystone play` started the stock `vodka.exe`. The old plugin, helper and bridge
+  files left VISE's folder by themselves (the placed-files list).
+- VISE's log: `[PalmshiftRT] 0.1.1 icon registered`. In game the catalog, photos, bank
+  balance and pad controls showed on the phone screen.
+- Two crashes before that were the port's, not a mod's (Keystone's crash check agreed):
+  `0xC0000409` while building pipelines with ~6 GB of Windows commit free (VODKA #699),
+  and `0xCFFFFFFF` seconds after DLSS frame generation was re-enabled on focus regain
+  (VODKA #1070), with the third-party RTXMFG unlocker loaded through the port's env.
+  VODKA 0.7.1 plus dropping `LARP_MFG_UNLOCKER` from the port's env: no crash since.
+  0.7.1 throttles pipeline workers on low commit ("Low Windows commit - up to 2 workers")
+  instead of failing.
+
+The `phone-media` port feature stays for apps made for the DILIH native-home renderer;
+its patch is for VODKA 0.7.0 only, so on 0.7.1 a mod that needs it falls back to stock.
+
+Screenshot (VODKA 0.7.1, 2026-12-13): [Palmshift 0.1.1 on the phone, stock port](images/palmshift/4-0.1.1-on-stock-vodka.png).
