@@ -215,9 +215,55 @@ pub fn port_command(cfg: &Config, p: &Paths, port: &Port) -> Result<Command, Str
     Ok(c)
 }
 
+/// What `keystone prepare` hands a launcher that starts the port itself.
+#[derive(Debug, Serialize)]
+pub struct Prepared {
+    /// Environment the port needs to load the loader.
+    pub env: std::collections::BTreeMap<String, String>,
+    /// Mods handed to the loader, in load order.
+    pub planned: Vec<String>,
+    pub skipped: Vec<String>,
+    /// Mods that need a port feature (`port.needs`) a stock port does not have.
+    pub needs_port_features: Vec<String>,
+    /// The loader DLL in `boot\`.
+    pub loader: PathBuf,
+}
+
+/// The mods that did not pass their checks (or are off): not loaded.
+fn skipped(plan: &state::Plan) -> Vec<String> {
+    plan.mods.iter().filter(|v| v.state != State::Ok).map(|v| v.id.clone()).collect()
+}
+
+/// The mods `prepare` hands to the loader or a framework, in load order.
+pub fn planned(plan: &state::Plan) -> Vec<String> {
+    plan.order.iter().filter(|id| plan.mods.iter().any(|v| &v.id == *id && v.entry.is_some())).cloned().collect()
+}
+
+/// The first half of a start: everything before the port runs (the loader,
+/// the load list, files handed to frameworks). Builds and starts nothing.
+pub fn prepare_launch(p: &Paths, plan: &state::Plan) -> Result<Prepared, String> {
+    let planned = prepare(p, plan)?;
+    let mut needs: Vec<String> = crate::ports::needed(plan).into_values().flatten().collect();
+    needs.sort();
+    needs.dedup();
+    let mut env = std::collections::BTreeMap::new();
+    env.insert("LARP_MODS_DIR".to_string(), p.boot.display().to_string());
+    Ok(Prepared { env, planned, skipped: skipped(plan), needs_port_features: needs, loader: p.boot.join(LOADER_DLL) })
+}
+
+/// The second half of a start, after the port closed: the outcome, and (unless
+/// it ran without mods) the loader's results and the blame for a crash.
+pub fn finish(p: &Paths, plan: &state::Plan, planned: Vec<String>, exit_code: Option<i32>, port_crash_report: bool, port_log: String, clean: bool) -> Outcome {
+    let mut o = Outcome { planned, skipped: skipped(plan), exit_code, crashed: false, blamed: None, set_aside: vec![], port_log };
+    if !clean {
+        settle(p, plan, &mut o, port_crash_report);
+    }
+    o
+}
+
 /// Starts the port and waits for it. `on_start` gets the process id.
 pub fn run(cfg: &Config, p: &Paths, port: &Port, plan: &state::Plan, clean: bool) -> Result<Outcome, String> {
-    let started = if clean { Vec::new() } else { prepare(p, plan)? };
+    let started = if clean { Vec::new() } else { prepare_launch(p, plan)?.planned };
     // Port features the mods need: a patched build of the port, if one fits.
     let mut port = port.clone();
     let mut features = Vec::new();
@@ -264,21 +310,78 @@ pub fn run(cfg: &Config, p: &Paths, port: &Port, plan: &state::Plan, clean: bool
     let err = out.try_clone().map_err(|e| e.to_string())?;
     cmd.stdout(Stdio::from(out)).stderr(Stdio::from(err)).stdin(Stdio::null());
     state::log_line(p, "keystone", "INFO", "play", &format!("starting {} with {} mod(s){}", port.kind, started.len(), if clean { " (clean: no mods)" } else { "" }));
-    let crashes_before = newest_crash_report(port);
+    let crashes_before = newest_crash_report(&port.dir);
     let status = cmd.spawn().map_err(|e| format!("cannot start the port: {e}"))?.wait().map_err(|e| e.to_string())?;
     let code = status.code();
-    let skipped = plan.mods.iter().filter(|v| v.state != State::Ok).map(|v| v.id.clone()).collect();
-    let port_crash_report = newest_crash_report(port) != crashes_before;
-    let mut o = Outcome { planned: started, skipped, exit_code: code, crashed: false, blamed: None, set_aside: vec![], port_log: port_log.display().to_string() };
-    if !clean {
-        settle(p, plan, &mut o, port_crash_report);
-    }
-    Ok(o)
+    let port_crash_report = newest_crash_report(&port.dir) != crashes_before;
+    Ok(finish(p, plan, started, code, port_crash_report, port_log.display().to_string(), clean))
 }
 
 /// The newest file in the port's `crashes` folder (larp-family ports write crash reports there).
-fn newest_crash_report(port: &Port) -> Option<std::time::SystemTime> {
-    std::fs::read_dir(port.dir.join("crashes")).ok()?.flatten().filter_map(|e| e.metadata().ok()?.modified().ok()).max()
+fn newest_crash_report(port_dir: &Path) -> Option<std::time::SystemTime> {
+    std::fs::read_dir(port_dir.join("crashes")).ok()?.flatten().filter_map(|e| e.metadata().ok()?.modified().ok()).max()
+}
+
+/// `mods\.keystone\launch.json`: written by `keystone prepare` for `keystone settle`.
+const MARKER: &str = "launch.json";
+
+fn millis(t: std::time::SystemTime) -> u64 {
+    t.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+/// Notes when `keystone prepare` ran and, with the port's folder, its newest
+/// crash report then, so `keystone settle` can tell a new one.
+pub fn write_marker(p: &Paths, port_dir: Option<&Path>) -> Result<(), String> {
+    let v = serde_json::json!({
+        "prepared": state::now_iso(),
+        "prepared_ms": millis(std::time::SystemTime::now()),
+        "port_dir": port_dir,
+        "crash_baseline_ms": port_dir.and_then(newest_crash_report).map(millis),
+    });
+    std::fs::create_dir_all(&p.state).map_err(|e| e.to_string())?;
+    std::fs::write(p.state.join(MARKER), serde_json::to_string_pretty(&v).unwrap() + "\n").map_err(|e| e.to_string())
+}
+
+/// Whether the port wrote a crash report since `keystone prepare`: newer than the
+/// marker's baseline for this port folder, else newer than the prepare itself.
+/// Without a marker or a port folder, no.
+pub fn new_crash_report(p: &Paths, port_dir: Option<&Path>) -> bool {
+    let Some(dir) = port_dir else { return false };
+    let Some(m) = std::fs::read_to_string(p.state.join(MARKER)).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) else {
+        return false;
+    };
+    let newest = newest_crash_report(dir).map(millis);
+    let same_dir = m["port_dir"].as_str().is_some_and(|d| Path::new(d) == dir);
+    if same_dir {
+        return newest.is_some() && newest != m["crash_baseline_ms"].as_u64();
+    }
+    match (newest, m["prepared_ms"].as_u64()) {
+        (Some(n), Some(at)) => n >= at,
+        _ => false,
+    }
+}
+
+/// The port folder `keystone prepare` was given, if any.
+pub fn marker_port_dir(p: &Paths) -> Option<PathBuf> {
+    let t = std::fs::read_to_string(p.state.join(MARKER)).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&t).ok()?;
+    v["port_dir"].as_str().map(PathBuf::from)
+}
+
+/// Removes the marker once the start it was for is settled.
+pub fn clear_marker(p: &Paths) {
+    let _ = std::fs::remove_file(p.state.join(MARKER));
+}
+
+/// An exit code as decimal (`-1073741819`) or hex (`0xC0000005`, as the i32 it is).
+pub fn parse_exit_code(s: &str) -> Result<i32, String> {
+    let t = s.trim();
+    let n = match t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")) {
+        Some(h) => u32::from_str_radix(h, 16).ok().map(|v| v as i32),
+        // Decimal, signed or as the unsigned value Windows shows (3221225477).
+        None => t.parse::<i32>().ok().or_else(|| t.parse::<u32>().ok().map(|v| v as i32)),
+    };
+    n.ok_or_else(|| format!("--exit-code {s} is not a number (decimal or 0x-hex)"))
 }
 
 /// Exit codes that are Windows crash statuses (0xC0000005 and friends).
@@ -361,4 +464,117 @@ pub fn move_mod(p: &Paths, id: &str, enable: bool) -> Result<(), String> {
         std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
     }
     std::fs::rename(&from, &to).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The smallest file `model::is_pe64` takes for a 64-bit DLL.
+    fn fake_dll(path: &Path) {
+        let mut b = vec![0u8; 0x80];
+        b[0..2].copy_from_slice(b"MZ");
+        b[0x3c] = 0x40;
+        b[0x40..0x44].copy_from_slice(b"PE\0\0");
+        b[0x44..0x46].copy_from_slice(&0x8664u16.to_le_bytes());
+        std::fs::write(path, b).unwrap();
+    }
+
+    fn put_mod(p: &Paths, id: &str, extra: &str) {
+        let d = p.mods.join(id);
+        std::fs::create_dir_all(&d).unwrap();
+        fake_dll(&d.join("m.dll"));
+        std::fs::write(
+            d.join("mod.json"),
+            format!(
+                r#"{{"spec":1,"id":"{id}","name":"x","version":"1.0.0","authors":["a"],"license":"MIT",
+                "kind":"plugin","entry":"m.dll","framework":{{"id":"native"}},"builds":["*"]{extra}}}"#
+            ),
+        )
+        .unwrap();
+    }
+
+    fn plan(p: &Paths) -> state::Plan {
+        state::check(p, None, &state::read_status(p))
+    }
+
+    #[test]
+    fn exit_codes() {
+        assert_eq!(parse_exit_code("0").unwrap(), 0);
+        assert_eq!(parse_exit_code("1").unwrap(), 1);
+        assert_eq!(parse_exit_code("0xc0000005").unwrap(), 0xC000_0005u32 as i32);
+        assert_eq!(parse_exit_code("0XC0000005").unwrap(), 0xC000_0005u32 as i32);
+        assert_eq!(parse_exit_code("-1073741819").unwrap(), 0xC000_0005u32 as i32);
+        assert_eq!(parse_exit_code("3221225477").unwrap(), 0xC000_0005u32 as i32);
+        assert!(parse_exit_code("crash").is_err());
+        assert!(parse_exit_code("0x").is_err());
+    }
+
+    #[test]
+    fn prepare_then_settle_blames_the_mod_that_was_loading() {
+        let t = tempfile::tempdir().unwrap();
+        let p = Paths::new(t.path());
+        let loader = t.path().join("loader.dll");
+        fake_dll(&loader);
+        std::env::set_var("KEYSTONE_LOADER", &loader);
+        put_mod(&p, "a.lib", "");
+        put_mod(&p, "a.phone", r#","requires":{"a.lib":"*"},"port":{"needs":["phone-media"]}"#);
+        put_mod(&p, "a.bad", r#","requires":{"a.missing":"*"}"#);
+        let plan1 = plan(&p);
+        let r = prepare_launch(&p, &plan1).unwrap();
+        assert_eq!(r.planned, vec!["a.lib", "a.phone"]);
+        assert_eq!(r.skipped, vec!["a.bad"]);
+        assert_eq!(r.needs_port_features, vec!["a.phone"]);
+        assert_eq!(r.env.get("LARP_MODS_DIR").map(PathBuf::from), Some(p.boot.clone()));
+        assert!(r.loader.is_file());
+        let boot = std::fs::read_to_string(p.boot.join("boot.txt")).unwrap();
+        assert!(boot.find("a.lib").unwrap() < boot.find("a.phone").unwrap(), "{boot}");
+
+        // The game died while a.phone was loading.
+        std::fs::write(p.state.join("loading.json"), r#"{"mod":"a.phone","stage":"attach"}"#).unwrap();
+        let plan2 = plan(&p);
+        let o = finish(&p, &plan2, planned(&plan2), Some(0xC000_0005u32 as i32), false, String::new(), false);
+        assert!(o.crashed);
+        assert_eq!(o.blamed.as_ref().map(|b| b.0.as_str()), Some("a.phone"));
+        assert_eq!(o.set_aside, vec!["a.phone"]);
+        assert_eq!(state::read_status(&p).mods["a.phone"].state, State::SetAside);
+        // The next prepare leaves it out.
+        let r = prepare_launch(&p, &plan(&p)).unwrap();
+        assert_eq!(r.planned, vec!["a.lib"]);
+    }
+
+    #[test]
+    fn clean_exit_sets_nothing_aside() {
+        let t = tempfile::tempdir().unwrap();
+        let p = Paths::new(t.path());
+        put_mod(&p, "a.one", "");
+        std::fs::create_dir_all(&p.state).unwrap();
+        std::fs::write(p.state.join("results.txt"), "a.one\tok\n").unwrap();
+        let pl = plan(&p);
+        let o = finish(&p, &pl, planned(&pl), Some(0), false, String::new(), false);
+        assert!(!o.crashed && o.blamed.is_none() && o.set_aside.is_empty());
+        assert_eq!(state::read_status(&p).mods["a.one"].state, State::Ok);
+    }
+
+    #[test]
+    fn marker_tells_a_new_crash_report() {
+        let t = tempfile::tempdir().unwrap();
+        let p = Paths::new(&t.path().join("game"));
+        let port = t.path().join("port");
+        let crashes = port.join("crashes");
+        std::fs::create_dir_all(&crashes).unwrap();
+        std::fs::write(crashes.join("old.txt"), "old").unwrap();
+        // No marker: nothing to compare with.
+        assert!(!new_crash_report(&p, Some(&port)));
+        write_marker(&p, Some(&port)).unwrap();
+        assert_eq!(marker_port_dir(&p).as_deref(), Some(port.as_path()));
+        assert!(!new_crash_report(&p, Some(&port)), "the old report is the baseline");
+        assert!(!new_crash_report(&p, None));
+        let f = std::fs::File::create(crashes.join("new.txt")).unwrap();
+        f.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5)).unwrap();
+        drop(f);
+        assert!(new_crash_report(&p, Some(&port)));
+        clear_marker(&p);
+        assert!(!new_crash_report(&p, Some(&port)));
+    }
 }

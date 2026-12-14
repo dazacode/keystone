@@ -62,7 +62,8 @@ Each step ends with a check that shows it is done.
    writes `loading.json`, `status.json` and logs.
    *Done when:* a mod that crashes on purpose is set aside and the game keeps running,
    under VODKA and larp.
-4. **The tool.** `play`, `list`, `log`, `check`, `doctor` (names the bad mod), `fix`,
+4. **The tool.** `play` (and `prepare` / `settle`, its two halves, for launchers that
+   start the port themselves), `list`, `log`, `check`, `doctor` (names the bad mod), `fix`,
    `enable`/`disable`, `convert` (`.asi` and other formats into `mods\<id>\`),
    `validate`, `pack`; TUI over the same functions.
    *Done when:* existing mods convert and pass `validate`; the TUI shows a set-aside mod
