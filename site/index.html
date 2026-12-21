@@ -49,7 +49,7 @@
     { "@type": "Question", "name": "Does Keystone contain GTA VI or its files?",
       "acceptedAnswer": { "@type": "Answer", "text": "No. Keystone contains no game files, game code, addresses or native tables, and hosts no mods. It is a folder convention, a small loader and a tool. You need your own game and a port." } },
     { "@type": "Question", "name": "Which GTA VI PC ports does Keystone support?",
-      "acceptedAnswer": { "@type": "Answer", "text": "Keystone 0.1 supports the larp-family ports, VODKA and larp, tested on the Xbox Series build 1.0.2.1. More ports are planned." } },
+      "acceptedAnswer": { "@type": "Answer", "text": "Keystone 0.3 supports the larp-family ports: VODKA, tested in game on the Xbox Series build 1.0.2.1, and larp and larp-more-better, not tested in game yet. More ports are planned." } },
     { "@type": "Question", "name": "Does Keystone work with ScriptHook VI?",
       "acceptedAnswer": { "@type": "Answer", "text": "Yes. ScriptHook VI 0.4+ installs as a Keystone mod, and mods that need it are handed to it automatically. VI Menu, a 190-feature mod menu, runs this way." } },
     { "@type": "Question", "name": "What happens when a mod crashes?",
@@ -181,15 +181,13 @@ trainer: 194 features, 192 available</pre>
   <div class="kicker">Get started</div>
   <div class="two">
     <ol class="steps">
-      <li>Download <code>keystone-win64.zip</code> and unzip it. Keep <code>keystone.exe</code> and <code>keystone-loader.dll</code> together.</li>
-      <li>Point it at your game and port with <code>keystone init</code>.</li>
+      <li>Download <code>keystone-win64.zip</code> and unzip all of it into one folder.</li>
+      <li>Double-click <code>keystone.exe</code> and give it your game folder and your port folder.</li>
       <li>Put mods in <code>&lt;game&gt;\mods\</code>, one folder each. Old loose <code>.asi</code>? <code>keystone convert</code> wraps it.</li>
-      <li>Run <code>keystone</code> and press <strong>P</strong> to play.</li>
+      <li>Press <strong>P</strong> in Keystone to play. Start the game from Keystone each time.</li>
     </ol>
-<pre>keystone init --game "D:\Games\GTA6" ^
-  --port vodka --port-dir "D:\Games\vodka"
-
-keystone          # the TUI
+<pre>keystone          # the TUI; asks for your folders first
+keystone setup    # choose the folders again
 keystone play     # start with the mods that pass
 keystone doctor   # what's wrong, what to do
 keystone log &lt;id&gt; # one mod's log</pre>
@@ -225,7 +223,7 @@ keystone log &lt;id&gt; # one mod's log</pre>
 <section>
   <div class="kicker">FAQ</div>
   <details><summary>Does Keystone contain GTA VI or its files?</summary><p>No. No game files, game code, addresses or native tables, and no hosted mods. Keystone is a folder convention, a small loader and a tool. You need your own game and a port.</p></details>
-  <details><summary>Which ports and frameworks work?</summary><p>Keystone 0.1: the larp-family ports VODKA and larp, on the Xbox Series build 1.0.2.1, with ScriptHook VI 0.4+ and native DLL/ASI mods. VISE and ViceHook hand-off and more ports are next.</p></details>
+  <details><summary>Which ports and frameworks work?</summary><p>Keystone 0.3: VODKA, tested in game on the Xbox Series build 1.0.2.1, and larp and larp-more-better, not tested in game yet. ScriptHook VI 0.4+, VISE 0.5+, ViceHook mods, native DLL/ASI mods and vicerpf data mods. More ports are planned.</p></details>
   <details><summary>Do I need VILauncher?</summary><p>No. Keystone works on its own. Launchers can build on it, and VILauncher will.</p></details>
   <details><summary>Is it online-safe?</summary><p>Keystone is for single-player modding only.</p></details>
   <details><summary>Can I contribute?</summary><p>Yes. Ports, frameworks, mod authors and launchers are all welcome. Open an issue or a pull request on GitHub.</p></details>

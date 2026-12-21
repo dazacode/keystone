@@ -192,3 +192,21 @@ Screenshot (VODKA 0.7.1, 2026-12-13): [Palmshift 0.1.1 on the phone, stock port]
 Found in play: a car bought and delivered through Palmshift spawns, but the game does not
 treat it as the player's car (no blue car icon with the J): [screenshot](images/palmshift/5-delivered-car-not-owned.png).
 Reported to Palmshift.
+
+## Test 7: ports without `LARP_MODS_DIR`, and vicerpf packages (2026-12-20)
+
+No game was started for this test.
+
+- `LARP_MODS_DIR` is VODKA's own. larp-more-better 0.8.0 (its `apps/larp/src/mods.rs` and its
+  program's strings) and the larp 1.2.3 and CNF-Larp release programs on the test PC do not
+  know it, but do know `LARP_NO_MODS`: larp-more-better loads from `mods\` beside the program, `mods\` in the
+  port's folder and `%LOCALAPPDATA%\larp\mods`. So Keystone 0.2 started these ports with no
+  mods and no message (issue #3). This corrects "larp 1.2.3 has no `mods.rs`" above.
+- Fix, checked with a stand-in port that loads `mods\*.dll` beside itself: the loader is put
+  there for the run, finds `boot\` through `KEYSTONE_BOOT`, loaded the test mod (`ok` in
+  `status.json`) and was taken out after. Started without Keystone, the same DLL did nothing.
+  Not yet run in game under larp or larp-more-better.
+- vicerpf 0.8.5 as a framework mod, on a copy of `common.rpf`: two packages changing one entry
+  were installed, left alone on the next `prepare`, reordered after a `loadAfter`, and
+  uninstalled when turned off (`rpf\` gone). The copy of the archive was unchanged. Not yet
+  checked: the game reading the rebuilt archive through Keystone's loader.

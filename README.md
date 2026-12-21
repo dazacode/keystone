@@ -47,16 +47,22 @@ The whole story, with the logs: [docs/SHOWCASE.md](docs/SHOWCASE.md).
 ## Quick start (players)
 
 1. Download `keystone-win64.zip` from [Releases](https://github.com/dazacode/keystone/releases/latest)
-   and unzip it anywhere (keep `keystone.exe` and `keystone-loader.dll` together).
-2. Tell it where your game and port are:
-   ```
-   keystone init --game "D:\Games\GTA6" --port vodka --port-dir "D:\Games\vodka"
-   ```
+   (under Assets, not "Source code") and unzip all of it into one folder. `keystone-loader.dll`
+   is in there too: leave it beside `keystone.exe`, Keystone gives it to the port by itself.
+2. Double-click `keystone.exe`. The first time it asks for two folders, your game's and your
+   port's (paste them or drag them into the window), then says what is ready and what is not.
+   `keystone setup` asks again.
 3. Put mods in `<game>\mods\`, one folder per mod (each with its `mod.json`). Have an old loose
    `.asi`/`.dll`? `keystone convert old-mod.asi --id someone.old-mod` makes it a mod folder.
-4. Run `keystone` and press **p** to play.
+4. Open Keystone and press **p** to play. Always start the game this way: started from the
+   port's own launcher, it runs without the mods in this folder.
+
+**A mod does nothing in game?** Press **d** in Keystone (or run `keystone doctor`): it lists what
+is wrong and what to do. After the game closes, Keystone also says if the port never loaded it.
 
 ```
+keystone setup      # choose the game and port folders
+keystone init --game "D:\Games\GTA6" --port-dir "D:\Games\vodka"   # the same, without questions
 keystone            # the TUI: mods, state, log; p play, space on/off, f fix, d doctor
 keystone play       # check, start the game with the mods that pass, record what happened
 keystone list       # every mod: ok / broken / set-aside / disabled
@@ -80,7 +86,10 @@ Keystone still checks, loads and guards the mods:
    frameworks. It builds no patched port and starts nothing. It prints
    `{"env": {"LARP_MODS_DIR": "<boot folder>"}, "planned": [...], "skipped": [...],
    "needs_port_features": [...], "loader": "<boot folder>\\keystone-loader.dll"}`.
-   Start the port with `env` added to its environment. `needs_port_features` lists the mods
+   Start the port with all of `env` added to its environment. Give `--port-dir` for larp and
+   larp-more-better: they do not read `LARP_MODS_DIR`, so Keystone puts its loader in the
+   port's `mods` folder and adds `KEYSTONE_BOOT` to `env`; `settle` takes the loader out again.
+   `warnings`, when there, is for the player (a port that cannot load mods). `needs_port_features` lists the mods
    whose `port.needs` a stock port cannot meet: warn the player (`keystone play` would
    start a patched port instead). With `--port-dir`, the port's newest crash report is
    noted in `mods\.keystone\launch.json`, so `settle` can tell a new one (`settle` uses that
@@ -90,6 +99,7 @@ Keystone still checks, loads and guards the mods:
    after the port closed: records what the loader saw in `status.json` and sets aside the
    mod behind a crash, as `play` does. `<code>` is decimal or hex (`0xC0000005`). It prints
    the same outcome as `keystone play --json` and exits 0 even when a mod was set aside.
+   `loader_ran: false` in it means the port never loaded Keystone, so no mods ran.
 
 Neither needs a port set with `keystone init`: `--game` (or the saved game folder) is enough.
 
@@ -115,12 +125,13 @@ Add a `mod.json` next to your mod:
 `keystone validate <folder>` checks it; `keystone pack <folder>` makes the zip and its SHA-256
 for your release. Your mod now installs the same way on every port Keystone supports.
 
-## What works today (0.1)
+## What works today (0.3)
 
 | | |
 |---|---|
-| Ports | larp-family: **VODKA**, **larp**. Tested on the Xbox Series build 1.0.2.1. |
+| Ports | larp-family. **VODKA**: tested in game on the Xbox Series build 1.0.2.1. **larp** and **larp-more-better**: loaded through their own `mods` folder since 0.3, tested with a stand-in port, not in game yet. |
 | Frameworks | **ScriptHook VI** 0.4+ (mods handed to it as plugins), **VISE** 0.5+ (C/C++ plugins and Luau scripts; Keystone starts VISE itself, no `xinput1_4.dll` stand-in), **ViceHook** mods (run by VISE's MIT ViceHook bridge, ViceHook 0.6.0's API), native DLL/ASI mods. All of them at once, tested under VODKA. |
+| Data mods | Packages for the game's archives, installed by [vicerpf](https://github.com/0x000NULL/vicerpf) 0.8+. [How](docs/spec/mod-json.md#data-mods-for-vicerpf). Tested up to the rebuilt archive, not in game yet. |
 | Crash guard | A mod crashing at start is skipped; one crashing in its own thread is stopped while the game runs on; one taking the game down is named and set aside. [Test results](docs/FINDINGS.md) |
 | Port features | A mod can say it needs the port itself to do something (`"port": {"needs": ["phone-media"]}`). Keystone builds the port from its public source with a source patch on the player's PC, starts it in place of the stock program, rebuilds after a port update, and falls back to the stock port with a message when it can't. Tested: Palmshift 1.4 drawn on the in-game phone under a patched VODKA 0.7.0 (Palmshift 0.1.1 no longer needs it). [Spec](docs/spec/ports.md) |
 | Planned | Other ports, a catalog of links (no hosting), VILauncher integration. [Plan](docs/PLAN.md) |

@@ -8,8 +8,10 @@ mod model;
 mod pack;
 mod play;
 mod ports;
+mod setup;
 mod state;
 mod tui;
+mod vicerpf;
 
 use clap::{Parser, Subcommand};
 use game::{Config, Paths};
@@ -32,12 +34,18 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Remember the game folder and the port that starts it.
+    /// Asks for the game and port folders, checks them and says what is ready.
+    Setup,
+    /// Remember the game folder and the port that starts it (`setup` without questions).
     Init {
+        /// vodka or larp (also larp-more-better). Default: found from --port-dir.
         #[arg(long)]
         port: Option<String>,
         #[arg(long)]
         port_dir: Option<PathBuf>,
+        /// The port's program, inside --port-dir, when it has another name.
+        #[arg(long)]
+        port_exe: Option<String>,
         /// series-s or series-x (larp-family ports).
         #[arg(long)]
         console: Option<String>,
@@ -137,9 +145,28 @@ impl From<String> for Fail {
 }
 
 fn main() -> ExitCode {
+    // Started by a double-click, the window closes with the program: keep what it says readable.
+    let hold = setup::owns_window();
+    if hold {
+        let default = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |i| {
+            default(i);
+            setup::wait_for_enter();
+        }));
+    }
     let cli = Cli::parse();
     let json = cli.json;
-    match run(cli) {
+    let result = run(cli);
+    let failed = result.is_err();
+    let code = report(result, json);
+    if hold && failed {
+        setup::wait_for_enter();
+    }
+    code
+}
+
+fn report(result: Result<(), Fail>, json: bool) -> ExitCode {
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(Fail(code, msg)) => {
             if json {
@@ -171,7 +198,7 @@ fn ctx(game: Option<PathBuf>) -> Result<Ctx, Fail> {
         cfg.game = g;
     }
     if cfg.game.as_os_str().is_empty() {
-        return Err(Fail(2, "no game folder: run `keystone init --game <folder>` or pass --game".into()));
+        return Err(Fail(2, "no game folder: run `keystone setup`, or keystone init --game <folder>".into()));
     }
     if !cfg.game.is_dir() {
         return Err(Fail(3, format!("the game folder {} is missing", cfg.game.display())));
@@ -184,20 +211,44 @@ fn ctx(game: Option<PathBuf>) -> Result<Ctx, Fail> {
 fn run(cli: Cli) -> Result<(), Fail> {
     let json = cli.json;
     let Some(cmd) = cli.cmd else {
+        if !json && cli.game.is_none() && setup::needed() && std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+            setup::run()?;
+            println!("\nPress Enter to open Keystone.");
+            setup::read_line();
+        }
         let c = ctx(cli.game)?;
         return tui::run(c).map_err(|e| Fail(3, e));
     };
     match cmd {
-        Cmd::Init { port, port_dir, console, args } => {
-            let game = cli.game.ok_or_else(|| Fail(2, "init needs --game <folder>".into()))?;
-            if !game.join(game::GAME_EXE).is_file() {
-                return Err(Fail(3, format!("{} has no {}", game.display(), game::GAME_EXE)));
+        Cmd::Setup => {
+            if json {
+                return Err(Fail(2, "setup asks questions: use keystone init --game <folder> --port-dir <folder> --json".into()));
             }
+            setup::run()?;
+        }
+        Cmd::Init { port, port_dir, port_exe, console, args } => {
+            let game = cli.game.ok_or_else(|| Fail(2, "init needs --game <folder>".into()))?;
+            let game = game::find_game(&game).ok_or_else(|| Fail(3, format!("{} has no {}", game.display(), game::GAME_EXE)))?;
             let mut cfg = game::load_config().unwrap_or_default();
             cfg.game = game;
-            if let Some(kind) = port {
-                let dir = port_dir.ok_or_else(|| Fail(2, "--port needs --port-dir".into()))?;
+            if port_dir.is_none() && (port.is_some() || port_exe.is_some()) {
+                return Err(Fail(2, "--port and --port-exe need --port-dir".into()));
+            }
+            if let Some(dir) = port_dir {
+                let (kind, dir) = match (port, game::find_port(&dir)) {
+                    _ if port_exe.is_some() => ("larp".to_string(), dir),
+                    (None, Some((k, d))) => (k.to_string(), d),
+                    (Some(k), Some((f, d))) if k == f => (k, d),
+                    (Some(k), _) => (k, dir),
+                    (None, None) => return Err(Fail(3, format!("no port in {}: it has no vodka.exe or larp.exe (another program name: --port-exe <file>)", dir.display()))),
+                };
                 let mut p = game::port_defaults(&kind, &dir);
+                if port_exe.is_some() {
+                    p.exe = port_exe;
+                }
+                if let Some(e) = p.exe.as_ref().filter(|e| !p.dir.join(e).is_file()) {
+                    return Err(Fail(3, format!("the port program {} is missing: check --port and --port-dir", p.dir.join(e).display())));
+                }
                 if let Some(c) = console {
                     if let Some(i) = p.args.iter().position(|a| a == "--console") {
                         p.args[i + 1] = c;
@@ -211,11 +262,7 @@ fn run(cli: Cli) -> Result<(), Fail> {
             let build = game::detect_build(&cfg.game);
             out(json, &serde_json::json!({ "ok": true, "config": cfg, "build": build.as_ref().ok() }), || {
                 println!("Saved {}", game::config_path().display());
-                println!("Game:  {} ({})", cfg.game.display(), build.clone().unwrap_or_else(|e| e));
-                match &cfg.port {
-                    Some(p) => println!("Port:  {} in {}", p.kind, p.dir.display()),
-                    None => println!("Port:  not set (keystone init --port vodka --port-dir <folder>)"),
-                }
+                setup::summary(&cfg);
             });
         }
         Cmd::List => {
@@ -239,7 +286,7 @@ fn run(cli: Cli) -> Result<(), Fail> {
         }
         Cmd::Play { clean } => {
             let c = ctx(cli.game)?;
-            let port = c.cfg.port.clone().ok_or_else(|| Fail(2, "no port set: keystone init --game <folder> --port vodka --port-dir <folder>".into()))?;
+            let port = c.cfg.port.clone().ok_or_else(|| Fail(2, "no port set: run `keystone setup`, or keystone init --game <folder> --port-dir <folder>".into()))?;
             if let Err(e) = &c.build {
                 return Err(Fail(1, format!("refusing to start: {e}")));
             }
@@ -262,7 +309,13 @@ fn run(cli: Cli) -> Result<(), Fail> {
             }
             let st = state::read_status(&c.paths);
             let plan = state::check(&c.paths, c.build.as_deref().ok(), &st);
-            let r = play::prepare_launch(&c.paths, &plan)?;
+            let mut r = play::prepare_launch(&c.paths, &plan)?;
+            if let Some(d) = &port_dir {
+                play::hook_for_launcher(&c.paths, d, &mut r)?;
+            }
+            for w in &r.warnings {
+                state::log_line(&c.paths, "keystone", "WARN", "port", w);
+            }
             play::write_marker(&c.paths, port_dir.as_deref())?;
             state::log_line(
                 &c.paths,
@@ -284,6 +337,9 @@ fn run(cli: Cli) -> Result<(), Fail> {
                 if !r.needs_port_features.is_empty() {
                     println!("Warning: these mods need port features a stock port does not have: {} (keystone port).", r.needs_port_features.join(", "));
                 }
+                for w in &r.warnings {
+                    println!("Warning: {w}");
+                }
                 println!("When the port closes: keystone settle --exit-code <code>");
             });
         }
@@ -296,12 +352,15 @@ fn run(cli: Cli) -> Result<(), Fail> {
             let crash_report = play::new_crash_report(&c.paths, port_dir.as_deref());
             let log = port_log.map(|l| l.display().to_string()).unwrap_or_default();
             let o = play::finish(&c.paths, &plan, play::planned(&plan), Some(code), crash_report, log, false);
+            if let Some(d) = &port_dir {
+                play::unhook_for_launcher(d);
+            }
             play::clear_marker(&c.paths);
             out(json, &o, || print_outcome(&o));
         }
         Cmd::Port { action } => {
             let c = ctx(cli.game)?;
-            let port = c.cfg.port.clone().ok_or_else(|| Fail(2, "no port set: keystone init --game <folder> --port vodka --port-dir <folder>".into()))?;
+            let port = c.cfg.port.clone().ok_or_else(|| Fail(2, "no port set: run `keystone setup`, or keystone init --game <folder> --port-dir <folder>".into()))?;
             let st = state::read_status(&c.paths);
             let plan = state::check(&c.paths, c.build.as_deref().ok(), &st);
             match action {
@@ -430,6 +489,9 @@ fn run(cli: Cli) -> Result<(), Fail> {
 
 fn print_outcome(o: &play::Outcome) {
     println!("The game closed (exit {}).", o.exit_code.map(|c| format!("0x{:08X}", c as u32)).unwrap_or("?".into()));
+    if o.loader_ran == Some(false) {
+        println!("The port did not load Keystone's loader, so no mods ran. Run `keystone doctor`.");
+    }
     if let Some((id, why)) = &o.blamed {
         println!("Crash caused by {id}: {why}. It is set aside for the next start.");
     } else if o.crashed {
@@ -470,10 +532,12 @@ pub fn doctor(c: &Ctx) -> Vec<Finding> {
         add("error", format!("game build: {e}"), "point --game at the folder with the game program, or add the build to the list");
     }
     match &c.cfg.port {
-        None => add("error", "no port set".into(), "keystone init --game <folder> --port vodka --port-dir <folder>"),
+        None => add("error", "no port set".into(), "run `keystone setup`"),
         Some(p) => {
             if !p.exe.as_ref().is_some_and(|e| p.dir.join(e).is_file()) {
-                add("error", format!("the port program is missing in {}", p.dir.display()), "check --port-dir in keystone init");
+                add("error", format!("the port program is missing in {}", p.dir.display()), "run `keystone setup` and give the port's folder");
+            } else if let Some(exe) = p.exe.as_ref().map(|e| p.dir.join(e)).filter(|e| game::mods_hook(e) == game::Hook::None) {
+                add("error", play::no_hook(&exe), "update the port, then run `keystone setup`");
             }
         }
     }
@@ -484,6 +548,9 @@ pub fn doctor(c: &Ctx) -> Vec<Finding> {
         if let Ok(rd) = std::fs::read_dir(&dir) {
             for e in rd.flatten() {
                 let n = e.file_name().to_string_lossy().to_ascii_lowercase();
+                if n == play::LOADER_DLL {
+                    continue; // left by a start that did not finish: idle without Keystone
+                }
                 if n.ends_with(".dll") || n.ends_with(".asi") {
                     add(
                         "warn",

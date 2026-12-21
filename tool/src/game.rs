@@ -136,6 +136,69 @@ pub fn port_defaults(kind: &str, dir: &Path) -> Port {
     Port { kind: kind.to_string(), dir: dir.to_path_buf(), exe, args, env }
 }
 
+/// A path as people paste it: spaces and the quotes of "Copy as path" removed.
+pub fn clean_path(s: &str) -> PathBuf {
+    PathBuf::from(s.trim().trim_matches(|c| c == '"' || c == '\'').trim())
+}
+
+/// `path` itself (its folder, when it is a file), then the folders directly inside it.
+fn near(path: &Path) -> Vec<PathBuf> {
+    let dir = if path.is_file() { path.parent().unwrap_or(path).to_path_buf() } else { path.to_path_buf() };
+    let mut inside: Vec<PathBuf> = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+    inside.sort();
+    let mut v = vec![dir];
+    v.extend(inside);
+    v
+}
+
+/// The game folder at, or one level inside, `path` (a folder or the game program).
+pub fn find_game(path: &Path) -> Option<PathBuf> {
+    near(path).into_iter().find(|d| d.join(GAME_EXE).is_file())
+}
+
+/// The port at, or one level inside, `path` (a folder or the port's program): (kind, its folder).
+pub fn find_port(path: &Path) -> Option<(&'static str, PathBuf)> {
+    for d in near(path) {
+        if d.join("vodka.exe").is_file() {
+            return Some(("vodka", d));
+        }
+        if d.join("larp.exe").is_file() {
+            // `bin\larp.exe`: the port's folder (saves, cache) is the one above.
+            let bin = d.file_name().is_some_and(|n| n.eq_ignore_ascii_case("bin"));
+            let above = d.parent().filter(|_| bin).map(Path::to_path_buf);
+            return Some(("larp", above.unwrap_or(d)));
+        }
+        if d.join("bin/larp.exe").is_file() {
+            return Some(("larp", d));
+        }
+    }
+    None
+}
+
+/// How a larp-family port program loads mods.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Hook {
+    /// It reads `LARP_MODS_DIR` (VODKA).
+    Env,
+    /// Only its fixed folders, such as `mods\` beside its program (larp, larp-more-better).
+    Folder,
+    /// It has no mods loading.
+    None,
+}
+
+/// Which hook a port program has, by the environment variables it knows.
+pub fn mods_hook(exe: &Path) -> Hook {
+    let bytes = std::fs::read(exe).unwrap_or_default();
+    let has = |s: &[u8]| bytes.windows(s.len()).any(|w| w == s);
+    if has(b"LARP_MODS_DIR") {
+        Hook::Env
+    } else if has(b"LARP_NO_MODS") {
+        Hook::Folder
+    } else {
+        Hook::None
+    }
+}
+
 /// Folders the larp-family ports load DLLs from by themselves, unguarded.
 pub fn unguarded_folders(port: Option<&Port>) -> Vec<PathBuf> {
     let mut v = Vec::new();
@@ -167,5 +230,35 @@ mod tests {
         assert_eq!(p.exe.as_deref(), Some("vodka.exe"));
         assert_eq!(p.env.get("LARP_DATA_DIR").map(String::as_str), Some("./data"));
         assert!(!p.env.contains_key("LARP_DLSS_PATH"));
+    }
+
+    #[test]
+    fn finds_what_people_point_at() {
+        let t = tempfile::tempdir().unwrap();
+        let port = t.path().join("dl").join("LarpMoreBetter");
+        std::fs::create_dir_all(port.join("bin")).unwrap();
+        std::fs::write(port.join("bin/larp.exe"), "x").unwrap();
+        for p in [port.clone(), port.join("bin"), port.join("bin").join("larp.exe"), t.path().join("dl")] {
+            assert_eq!(find_port(&p), Some(("larp", port.clone())), "{}", p.display());
+        }
+        let game = t.path().join("games").join("gta");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(game.join(GAME_EXE), "x").unwrap();
+        for p in [game.clone(), game.join(GAME_EXE), t.path().join("games")] {
+            assert_eq!(find_game(&p), Some(game.clone()));
+        }
+        assert_eq!(find_game(&port), None);
+        assert_eq!(find_port(&game), None);
+        assert_eq!(clean_path(" \"D:\\Games\\GTA 6\" \r\n"), PathBuf::from("D:\\Games\\GTA 6"));
+    }
+
+    #[test]
+    fn hook_by_the_variables_a_port_knows() {
+        let t = tempfile::tempdir().unwrap();
+        let f = t.path().join("p.exe");
+        for (text, hook) in [("..LARP_MODS_DIRLARP_NO_MODS..", Hook::Env), ("..LARP_NO_MODS..", Hook::Folder), ("..", Hook::None)] {
+            std::fs::write(&f, text).unwrap();
+            assert_eq!(mods_hook(&f), hook);
+        }
     }
 }
