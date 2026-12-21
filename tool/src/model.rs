@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 pub const SPEC: u32 = 1;
 pub const KINDS: &[&str] = &["script", "plugin", "framework", "data", "asset"];
-pub const FRAMEWORKS: &[&str] = &["native", "scripthook-vi", "vise", "vicehook"];
+pub const FRAMEWORKS: &[&str] = &["native", "scripthook-vi", "vise", "vicehook", "vicerpf"];
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -172,6 +172,24 @@ pub fn validate(m: &ModJson, dir: &Path, folder: Option<&str>) -> Vec<String> {
                 }
             }
         }
+    }
+    if m.framework.as_ref().is_some_and(|f| f.id == "vicerpf") {
+        // A vicerpf package: files for the game's archives, installed by vicerpf itself.
+        if m.kind != "data" {
+            p.push("a mod for vicerpf must be kind \"data\"".into());
+        }
+        match &m.entry {
+            None => p.push("entry is missing: the vicerpf package (a folder or .zip with vicerpf-mod.json)".into()),
+            Some(e) if e.contains("..") || Path::new(e).is_absolute() => p.push(format!("entry \"{e}\" must be a path inside the mod folder")),
+            Some(e) => {
+                if let Err(why) = crate::vicerpf::package_name(&dir.join(e)) {
+                    p.push(format!("entry \"{e}\": {why}"));
+                }
+            }
+        }
+    }
+    if m.provides.contains_key("vicerpf") && !dir.join(crate::vicerpf::PROGRAM).is_file() {
+        p.push(format!("{} is missing: put it beside vicerpf_mods.dll in this folder", crate::vicerpf::PROGRAM));
     }
     if m.builds.is_empty() {
         p.push("builds is empty (use [\"*\"] for any build the framework supports)".into());

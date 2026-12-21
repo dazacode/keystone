@@ -1,9 +1,11 @@
 /*
  * keystone-loader.dll: the barebones Keystone loader.
  *
- * A port loads this DLL from its own mods folder (larp-family ports: point
- * LARP_MODS_DIR at the folder holding it). It then:
- *   1. reads boot.txt beside itself: one mod per line, "<mod-id>\t<full path of its DLL>[\tflags]",
+ * A port loads this DLL from its own mods folder. VODKA: LARP_MODS_DIR points at
+ * the boot folder holding it. Ports without that variable (larp, larp-more-better):
+ * the tool puts a copy in the port's mods folder, and KEYSTONE_BOOT names the boot
+ * folder; without that variable the copy does nothing. It then:
+ *   1. reads boot.txt in the boot folder: one mod per line, "<mod-id>\t<full path of its DLL>[\tflags]",
  *      flags: "framework" (a framework mod), "vise" (VISE's core, started with its folder),
  *      in load order (the keystone tool writes it after checking the mods);
  *   2. loads each DLL with a guard around it, writing loading.json before each;
@@ -315,10 +317,28 @@ static void start_vise(Mod *m, const wchar_t *path) {
     else HeapFree(GetProcessHeap(), 0, v);
 }
 
+/* A port may find two copies of this DLL (boot\ and its own mods folder): only the
+ * first one in a process works. By process id, since child processes inherit it. */
+static BOOL already_booted(void) {
+    wchar_t pid[16], was[16];
+    _snwprintf_s(pid, _countof(pid), _TRUNCATE, L"%lu", GetCurrentProcessId());
+    DWORD n = GetEnvironmentVariableW(L"KEYSTONE_LOADED", was, _countof(was));
+    if (n && n < _countof(was) && wcscmp(was, pid) == 0) return TRUE;
+    SetEnvironmentVariableW(L"KEYSTONE_LOADED", pid);
+    return FALSE;
+}
+
 static void boot(HMODULE self) {
-    wchar_t dir[MAX_PATH];
-    GetModuleFileNameW(self, dir, MAX_PATH);
-    *wcsrchr(dir, L'\\') = 0; /* ...\mods\.keystone\boot */
+    wchar_t dir[MAX_PATH], own_list[MAX_PATH];
+    DWORD len = GetEnvironmentVariableW(L"KEYSTONE_BOOT", dir, MAX_PATH); /* ...\mods\.keystone\boot */
+    if (!len || len >= MAX_PATH || !wcschr(dir, L'\\')) {
+        GetModuleFileNameW(self, dir, MAX_PATH);
+        *wcsrchr(dir, L'\\') = 0;
+        /* A copy in a port's mods folder, started without Keystone: leave everything alone. */
+        _snwprintf_s(own_list, MAX_PATH, _TRUNCATE, L"%s\\boot.txt", dir);
+        if (GetFileAttributesW(own_list) == INVALID_FILE_ATTRIBUTES) return;
+    }
+    if (already_booted()) return;
     wcscpy_s(g_state, MAX_PATH, dir);
     *wcsrchr(g_state, L'\\') = 0; /* ...\mods\.keystone */
     wchar_t p[MAX_PATH];
@@ -334,7 +354,7 @@ static void boot(HMODULE self) {
     GetModuleFileNameW(NULL, exe, MAX_PATH);
     char exea[MAX_PATH];
     WideCharToMultiByte(CP_UTF8, 0, wcsrchr(exe, L'\\') + 1, -1, exea, sizeof exea, NULL, NULL);
-    klog("INFO", L"keystone", "load", "keystone-loader 0.1 in %s", exea);
+    klog("INFO", L"keystone", "load", "keystone-loader 0.3 in %s", exea);
 
     wchar_t list[MAX_PATH];
     _snwprintf_s(list, MAX_PATH, _TRUNCATE, L"%s\\boot.txt", dir);

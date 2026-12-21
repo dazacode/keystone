@@ -59,9 +59,9 @@ Rules:
 | `spec` | yes | Format version. `1` for this draft. |
 | `id` | yes | `<author>.<name>`, lowercase `a-z 0-9 -`, one dot. Matches the folder name. |
 | `name`, `version`, `description`, `authors`, `license` | yes | `version` is semver. `license` is an SPDX id or `LicenseRef-...`. |
-| `kind` | yes | `script` (run by a framework's script engine), `plugin` (a native `.asi`/`.dll`), `framework` (a mod framework itself, such as ScriptHook VI: loaded directly, and other mods are handed to it), `data` (loose files for a framework that serves them), `asset` (reserved until asset loading exists). |
-| `framework` | yes, except `data` | Which framework runs it, and which versions. Known ids: `scripthook-vi`, `vise`, `vicehook`, `native` (talks to the loader directly). |
-| `entry` | yes for `script`/`plugin` | The file the framework loads, relative to the mod folder. |
+| `kind` | yes | `script` (run by a framework's script engine), `plugin` (a native `.asi`/`.dll`), `framework` (a mod framework itself, such as ScriptHook VI: loaded directly, and other mods are handed to it), `data` (files for a framework that serves them, such as a [vicerpf package](#data-mods-for-vicerpf)), `asset` (reserved until asset loading exists). |
+| `framework` | yes, except `data` | Which framework runs it, and which versions. Known ids: `scripthook-vi`, `vise`, `vicehook`, `vicerpf`, `native` (talks to the loader directly). |
+| `entry` | yes for `script`/`plugin`/`framework`, and `data` for `vicerpf` | The file the framework loads, relative to the mod folder. For `vicerpf`: the package, a folder or a `.zip`. |
 | `builds` | yes | Build ids the mod was made for (section 3). `"*"` means "anything the framework supports". |
 | `requires`, `conflicts`, `loadAfter`, `loadBefore` | no | Other mods by id. `requires` takes semver ranges. |
 | `source` | no | Where the source lives. Strongly recommended: lets people build and check it. |
@@ -108,6 +108,33 @@ ports refuse stand-in system DLLs, so this is the way in on them.
 
 The loader still names the mod behind a fault in such a file: a module loaded from inside
 `mods\` belongs to the mod folder it is in, and a handed file to the mod in its name.
+
+### Data mods for vicerpf
+
+[vicerpf](https://github.com/0x000NULL/vicerpf) mods are files for the game's archives. A
+Keystone mod names one as its `entry`: a folder or `.zip` with `vicerpf-mod.json`.
+
+```json
+{ "kind": "data", "framework": { "id": "vicerpf", "version": ">=0.8" }, "entry": "package" }
+```
+
+(and the usual `id`, `name`, `version`, ...). vicerpf itself is a `framework` mod the player
+installs like any other. Keystone does not download it. Its folder holds `mod.json`,
+`vicerpf.exe` and its mod loader `vicerpf_mods.dll` (`vicerpf mod loader --mods <that folder>`
+gets it):
+
+```json
+{ "kind": "framework", "framework": { "id": "native" }, "entry": "vicerpf_mods.dll",
+  "provides": { "vicerpf": "0.8.5" } }
+```
+
+That folder is vicerpf's mods folder. Before each start the tool runs `vicerpf mod install`
+there for each package that is new or changed (or when the game build changed), `mod uninstall`
+for packages of mods that are off or gone, and `mod order` to follow Keystone's load order; a
+package's own order rules win. The rebuilt archives go to `rpf\` in that folder, never into the
+game's files. When vicerpf refuses a package, the start stops with its reason and the mod's id.
+Packages the player installed there by hand are left alone; what Keystone installed is listed
+in `.keystone-vicerpf.json`.
 
 ## 3. Build ids
 

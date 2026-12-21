@@ -1,7 +1,7 @@
 //! `keystone play`: check, write the load list, start the port with the loader,
 //! wait, then turn what the loader saw into `status.json`.
 
-use crate::game::{Config, Paths, Port};
+use crate::game::{self, Config, Hook, Paths, Port};
 use crate::state::{self, Entry, State, Status};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -20,6 +20,9 @@ pub struct Outcome {
     pub blamed: Option<(String, String)>,
     pub set_aside: Vec<String>,
     pub port_log: String,
+    /// Whether the port loaded Keystone's loader; absent for a start without mods.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub loader_ran: Option<bool>,
 }
 
 /// Where the loader DLL ships: beside keystone.exe, or `KEYSTONE_LOADER`.
@@ -45,6 +48,7 @@ pub fn prepare(p: &Paths, plan: &state::Plan) -> Result<Vec<String>, String> {
     let mut list = String::from("# written by keystone; one mod per line: <id>\\t<dll>\r\n");
     let mut started = Vec::new();
     let mut handed: std::collections::BTreeMap<PathBuf, Vec<(String, String, PathBuf)>> = Default::default();
+    let mut packages: std::collections::BTreeMap<PathBuf, Vec<(String, PathBuf)>> = Default::default();
     for id in &plan.order {
         let v = plan.mods.iter().find(|v| &v.id == id).unwrap();
         let Some(entry) = &v.entry else { continue };
@@ -63,6 +67,11 @@ pub fn prepare(p: &Paths, plan: &state::Plan) -> Result<Vec<String>, String> {
             }
             Some((fw, provider)) => {
                 let pdir = plan.mods.iter().find(|x| &x.id == provider).map(|x| x.dir.clone()).unwrap();
+                if fw == "vicerpf" {
+                    packages.entry(pdir).or_default().push((id.clone(), PathBuf::from(entry)));
+                    started.push(id.clone());
+                    continue;
+                }
                 let folder = framework_plugins(fw, &pdir).ok_or_else(|| format!("Keystone cannot hand mods to {fw} yet"))?;
                 let files = handed.entry(folder).or_default();
                 if fw == "vise" {
@@ -93,6 +102,11 @@ pub fn prepare(p: &Paths, plan: &state::Plan) -> Result<Vec<String>, String> {
     }
     for folder in folders {
         place(&folder, handed.get(&folder).map(Vec::as_slice).unwrap_or(&[]))?;
+    }
+    // vicerpf rebuilds the game's archives into its own mod folder: also when the last package went.
+    for v in plan.mods.iter().filter(|v| v.state == State::Ok && v.provides.iter().any(|f| f == "vicerpf")) {
+        let wanted = packages.get(&v.dir).map(Vec::as_slice).unwrap_or(&[]);
+        crate::vicerpf::sync(p, &v.dir, plan.build.as_deref(), wanted, &|args| crate::vicerpf::call(&v.dir, args))?;
     }
     std::fs::write(p.boot.join("boot.txt"), list).map_err(|e| e.to_string())?;
     for f in ["results.txt", "faults.txt", "loading.json"] {
@@ -209,10 +223,70 @@ pub fn port_command(cfg: &Config, p: &Paths, port: &Port) -> Result<Command, Str
     match port.kind.as_str() {
         "vodka" | "larp" => {
             c.env("LARP_MODS_DIR", &p.boot);
+            c.env(BOOT_VAR, &p.boot);
         }
         other => return Err(format!("port kind \"{other}\" has no way to load the loader yet (vodka and larp do)")),
     }
     Ok(c)
+}
+
+/// Tells a loader copied into the port's own mods folder where `boot\` is.
+const BOOT_VAR: &str = "KEYSTONE_BOOT";
+
+/// Said when a port program has no way to load mods.
+pub fn no_hook(exe: &Path) -> String {
+    format!("{} has no mods loading, so no mod can run on it: use a newer build of the port", exe.display())
+}
+
+/// The loader's place in the mods folder a port reads beside its program.
+fn port_loader(exe: &Path) -> PathBuf {
+    exe.parent().unwrap_or(exe).join("mods").join(LOADER_DLL)
+}
+
+/// Makes sure the port will find the loader. Ports that read `LARP_MODS_DIR` need
+/// nothing; the others get a copy in their mods folder, idle without `KEYSTONE_BOOT`.
+pub fn hook_port(p: &Paths, exe: &Path) -> Result<Hook, String> {
+    let hook = game::mods_hook(exe);
+    if hook == Hook::Folder {
+        let (src, dst) = (p.boot.join(LOADER_DLL), port_loader(exe));
+        if std::fs::read(&src).ok() != std::fs::read(&dst).ok() {
+            std::fs::create_dir_all(dst.parent().unwrap()).map_err(|e| format!("cannot create the port's mods folder: {e}"))?;
+            std::fs::copy(&src, &dst).map_err(|e| format!("cannot put the loader in the port's mods folder (is the game still running?): {e}"))?;
+        }
+    }
+    Ok(hook)
+}
+
+/// Takes the loader out of the port's mods folder again.
+pub fn unhook_port(exe: &Path) {
+    let _ = std::fs::remove_file(port_loader(exe));
+}
+
+/// The program of the port in `dir`, for launchers that only give the folder.
+fn program_in(dir: &Path) -> Option<PathBuf> {
+    let (kind, root) = game::find_port(dir)?;
+    let exe = game::port_defaults(kind, &root).exe?;
+    Some(root.join(exe))
+}
+
+/// `hook_port` for `keystone prepare --port-dir`: the extra environment, or a warning.
+pub fn hook_for_launcher(p: &Paths, port_dir: &Path, r: &mut Prepared) -> Result<(), String> {
+    let Some(exe) = program_in(port_dir) else { return Ok(()) };
+    match hook_port(p, &exe)? {
+        Hook::Env => {}
+        Hook::Folder => {
+            r.env.insert(BOOT_VAR.into(), p.boot.display().to_string());
+        }
+        Hook::None => r.warnings.push(no_hook(&exe)),
+    }
+    Ok(())
+}
+
+/// Undoes `hook_for_launcher`.
+pub fn unhook_for_launcher(port_dir: &Path) {
+    if let Some(exe) = program_in(port_dir) {
+        unhook_port(&exe);
+    }
 }
 
 /// What `keystone prepare` hands a launcher that starts the port itself.
@@ -227,6 +301,9 @@ pub struct Prepared {
     pub needs_port_features: Vec<String>,
     /// The loader DLL in `boot\`.
     pub loader: PathBuf,
+    /// What the player should know, such as a port that cannot load mods.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 /// The mods that did not pass their checks (or are off): not loaded.
@@ -248,13 +325,13 @@ pub fn prepare_launch(p: &Paths, plan: &state::Plan) -> Result<Prepared, String>
     needs.dedup();
     let mut env = std::collections::BTreeMap::new();
     env.insert("LARP_MODS_DIR".to_string(), p.boot.display().to_string());
-    Ok(Prepared { env, planned, skipped: skipped(plan), needs_port_features: needs, loader: p.boot.join(LOADER_DLL) })
+    Ok(Prepared { env, planned, skipped: skipped(plan), needs_port_features: needs, loader: p.boot.join(LOADER_DLL), warnings: vec![] })
 }
 
 /// The second half of a start, after the port closed: the outcome, and (unless
 /// it ran without mods) the loader's results and the blame for a crash.
 pub fn finish(p: &Paths, plan: &state::Plan, planned: Vec<String>, exit_code: Option<i32>, port_crash_report: bool, port_log: String, clean: bool) -> Outcome {
-    let mut o = Outcome { planned, skipped: skipped(plan), exit_code, crashed: false, blamed: None, set_aside: vec![], port_log };
+    let mut o = Outcome { planned, skipped: skipped(plan), exit_code, crashed: false, blamed: None, set_aside: vec![], port_log, loader_ran: None };
     if !clean {
         settle(p, plan, &mut o, port_crash_report);
     }
@@ -298,6 +375,10 @@ pub fn run(cfg: &Config, p: &Paths, port: &Port, plan: &state::Plan, clean: bool
     }
     let port = &port;
     let mut cmd = port_command(cfg, p, port)?;
+    let exe = PathBuf::from(cmd.get_program());
+    if !clean && hook_port(p, &exe)? == Hook::None {
+        return Err(format!("{} (`keystone play --clean` starts it without mods)", no_hook(&exe)));
+    }
     if !features.is_empty() {
         cmd.env("KEYSTONE_PORT_FEATURES", features.join(","));
     }
@@ -311,7 +392,11 @@ pub fn run(cfg: &Config, p: &Paths, port: &Port, plan: &state::Plan, clean: bool
     cmd.stdout(Stdio::from(out)).stderr(Stdio::from(err)).stdin(Stdio::null());
     state::log_line(p, "keystone", "INFO", "play", &format!("starting {} with {} mod(s){}", port.kind, started.len(), if clean { " (clean: no mods)" } else { "" }));
     let crashes_before = newest_crash_report(&port.dir);
-    let status = cmd.spawn().map_err(|e| format!("cannot start the port: {e}"))?.wait().map_err(|e| e.to_string())?;
+    let status = cmd.spawn().map_err(|e| format!("cannot start the port: {e}")).and_then(|mut c| c.wait().map_err(|e| e.to_string()));
+    if !clean {
+        unhook_port(&exe);
+    }
+    let status = status?;
     let code = status.code();
     let port_crash_report = newest_crash_report(&port.dir) != crashes_before;
     Ok(finish(p, plan, started, code, port_crash_report, port_log.display().to_string(), clean))
@@ -397,6 +482,11 @@ pub fn settle(p: &Paths, plan: &state::Plan, o: &mut Outcome, port_crash_report:
     let results = state::read_results(p);
     let faults = state::read_faults(p);
     let loading = state::read_loading(p);
+    // `prepare` removed loading.json, and the loader always writes it.
+    o.loader_ran = Some(loading.is_some());
+    if loading.is_none() {
+        state::log_line(p, "keystone", "WARN", "load", "the port did not load Keystone's loader: no mods ran");
+    }
     let now = state::now_iso();
     let set = |st: &mut Status, id: &str, state: State, stage: &str, reason: &str| {
         st.mods.insert(
@@ -544,6 +634,31 @@ mod tests {
     }
 
     #[test]
+    fn a_port_with_only_a_mods_folder_gets_the_loader_there() {
+        let t = tempfile::tempdir().unwrap();
+        let p = Paths::new(&t.path().join("game"));
+        std::fs::create_dir_all(&p.boot).unwrap();
+        fake_dll(&p.boot.join(LOADER_DLL));
+        let port = t.path().join("port");
+        std::fs::create_dir_all(port.join("bin")).unwrap();
+        let exe = port.join("bin/larp.exe");
+        std::fs::write(&exe, "LARP_NO_MODS").unwrap();
+        let placed = port.join("bin/mods").join(LOADER_DLL);
+        let prepared = || Prepared { env: Default::default(), planned: vec![], skipped: vec![], needs_port_features: vec![], loader: PathBuf::new(), warnings: vec![] };
+        let mut r = prepared();
+        hook_for_launcher(&p, &port, &mut r).unwrap();
+        assert!(placed.is_file() && r.env.contains_key(BOOT_VAR) && r.warnings.is_empty());
+        unhook_for_launcher(&port);
+        assert!(!placed.exists());
+        std::fs::write(&exe, "LARP_MODS_DIR").unwrap();
+        assert_eq!(hook_port(&p, &exe).unwrap(), Hook::Env);
+        std::fs::write(&exe, "nothing").unwrap();
+        let mut r = prepared();
+        hook_for_launcher(&p, &port, &mut r).unwrap();
+        assert!(!placed.exists() && r.warnings.len() == 1);
+    }
+
+    #[test]
     fn clean_exit_sets_nothing_aside() {
         let t = tempfile::tempdir().unwrap();
         let p = Paths::new(t.path());
@@ -553,6 +668,7 @@ mod tests {
         let pl = plan(&p);
         let o = finish(&p, &pl, planned(&pl), Some(0), false, String::new(), false);
         assert!(!o.crashed && o.blamed.is_none() && o.set_aside.is_empty());
+        assert_eq!(o.loader_ran, Some(false), "no loading.json: the loader never ran");
         assert_eq!(state::read_status(&p).mods["a.one"].state, State::Ok);
     }
 

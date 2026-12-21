@@ -101,7 +101,7 @@ fn event_loop(term: &mut ratatui::DefaultTerminal, app: &mut App) -> Result<(), 
             KeyCode::Char('p') | KeyCode::Char('c') => {
                 let clean = k.code == KeyCode::Char('c');
                 let Some(port) = app.c.cfg.port.clone() else {
-                    app.message = "No port set: keystone init --game <folder> --port vodka --port-dir <folder>".into();
+                    app.message = "No port set: quit and run `keystone setup`".into();
                     continue;
                 };
                 ratatui::restore();
@@ -109,6 +109,7 @@ fn event_loop(term: &mut ratatui::DefaultTerminal, app: &mut App) -> Result<(), 
                 let r = play::run(&app.c.cfg, &app.c.paths, &port, &app.plan, clean);
                 *term = ratatui::init();
                 app.message = match r {
+                    Ok(o) if o.loader_ran == Some(false) => "The port closed without loading Keystone's loader: no mods ran. Press d for the doctor.".into(),
                     Ok(o) => match &o.blamed {
                         Some((id, why)) => format!("The game closed. Crash caused by {id}: {why}. Set aside."),
                         None if o.set_aside.is_empty() => format!("The game closed. {} mod(s) ran, none set aside.", o.planned.len()),
